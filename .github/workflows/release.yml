@@ -1,0 +1,187 @@
+name: Release
+
+# Run from the Actions tab: builds every firmware and the slot manager with the
+# given version stamped in, and publishes them as a GitHub release (tag vX.Y.Z).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, without the v (e.g. 3.1.0)"
+        required: true
+      prerelease:
+        description: "Mark as a pre-release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  PLATFORMIO_VERSION: "6.1.19"
+
+jobs:
+  check:
+    name: Check version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      major: ${{ steps.v.outputs.major }}
+      minor: ${{ steps.v.outputs.minor }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: v
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ ! "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::version must look like 3.1.0 or 3.1.0-rc.1"; exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::tag v$VERSION already exists"; exit 1
+          fi
+          major="${BASH_REMATCH[1]}"; minor="${BASH_REMATCH[2]}"
+          if (( major > 255 || minor > 255 )); then
+            echo "::error::major and minor must fit in a byte (receivers report them)"; exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "major=$major" >> "$GITHUB_OUTPUT"
+          echo "minor=$minor" >> "$GITHUB_OUTPUT"
+      - name: Unit tests
+        run: CXX=g++ bash tests/host/run.sh
+
+  firmware:
+    name: Firmware (${{ matrix.project }})
+    needs: check
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - project: router
+            flash_size: 8MB
+          - project: receiver
+            flash_size: 4MB
+          - project: harness
+            flash_size: 8MB
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      # ESP-IDF app descriptor (CMakeLists.txt) and the firmware's own version strings.
+      HIDRTR_VERSION: ${{ needs.check.outputs.version }}
+      PLATFORMIO_BUILD_FLAGS: >-
+        -DHIDRTR_FW_VERSION=\"${{ needs.check.outputs.version }}\"
+        -DHIDRTR_FW_MAJOR=${{ needs.check.outputs.major }}
+        -DHIDRTR_FW_MINOR=${{ needs.check.outputs.minor }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            firmware/${{ matrix.project }}/managed_components
+          key: pio-${{ runner.os }}-${{ env.PLATFORMIO_VERSION }}-${{ matrix.project }}-${{ hashFiles(format('firmware/{0}/platformio.ini', matrix.project), format('firmware/{0}/main/idf_component.yml', matrix.project), format('firmware/{0}/dependencies.lock', matrix.project)) }}
+          restore-keys: |
+            pio-${{ runner.os }}-${{ env.PLATFORMIO_VERSION }}-${{ matrix.project }}-
+      - run: pip install "platformio==${PLATFORMIO_VERSION}" esptool
+      - name: Build
+        run: pio run -d firmware/${{ matrix.project }}
+      - name: Check the version made it in
+        run: grep -q "$VERSION" firmware/${{ matrix.project }}/.pio/build/${{ matrix.project }}/firmware.bin
+      - name: Package
+        run: |
+          build=firmware/${{ matrix.project }}/.pio/build/${{ matrix.project }}
+          mkdir -p dist
+          # One image for a blank board: write it at 0x0.
+          python -m esptool --chip esp32s3 merge-bin \
+            -o "dist/hidrouter-${{ matrix.project }}-${VERSION}.bin" \
+            --flash-mode keep --flash-freq keep --flash-size ${{ matrix.flash_size }} \
+            0x0 "$build/bootloader.bin" 0x8000 "$build/partitions.bin" 0x10000 "$build/firmware.bin"
+          # The application alone, for updating a board that already has the bootloader: write it at 0x10000.
+          cp "$build/firmware.bin" "dist/hidrouter-${{ matrix.project }}-${VERSION}-app.bin"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-firmware-${{ matrix.project }}
+          path: dist/*
+
+  slot-manager:
+    name: Slot manager (${{ matrix.goos }}/${{ matrix.goarch }})
+    needs: check
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { goos: windows, goarch: amd64, ext: .exe }
+          - { goos: linux, goarch: amd64, ext: "" }
+          - { goos: linux, goarch: arm64, ext: "" }
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/hidrouter-ui/go.mod
+          cache-dependency-path: tools/hidrouter-ui/go.sum
+      - name: Build
+        working-directory: tools/hidrouter-ui
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "hidrouter-ui${{ matrix.ext }}" .
+      - name: Package
+        run: |
+          name="hidrouter-ui-${VERSION}-${{ matrix.goos }}-${{ matrix.goarch }}"
+          mkdir -p "pkg/$name" dist
+          cp "tools/hidrouter-ui/hidrouter-ui${{ matrix.ext }}" tools/hidrouter-ui/README.md LICENSE NOTICE "pkg/$name/"
+          if [ "${{ matrix.goos }}" = windows ]; then
+            (cd pkg && zip -qr "../dist/$name.zip" "$name")
+          else
+            tar -C pkg -czf "dist/$name.tar.gz" "$name"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-ui-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+
+  publish:
+    name: Publish release
+    needs: [check, firmware, slot-manager]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: (cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+      - name: Create the release
+        run: |
+          cat > notes.md <<EOF
+          ## Flashing
+
+          | File | Board | Write at |
+          |---|---|---|
+          | \`hidrouter-router-${VERSION}.bin\` | Freenove ESP32-S3-WROOM (router) | \`0x0\` |
+          | \`hidrouter-receiver-${VERSION}.bin\` | Waveshare ESP32-S3-Zero (receivers) | \`0x0\` |
+          | \`hidrouter-harness-${VERSION}.bin\` | second ESP32-S3 (test harness, optional) | \`0x0\` |
+          | \`*-app.bin\` | the same, application only | \`0x10000\` |
+
+          \`\`\`
+          esptool --chip esp32s3 write-flash 0x0 hidrouter-router-${VERSION}.bin
+          \`\`\`
+
+          Update every receiver together with the router: they share one radio protocol.
+          See the README for first-time flashing and the slot manager.
+          EOF
+          flags=()
+          if [ "${{ inputs.prerelease }}" = true ]; then flags+=(--prerelease); fi
+          gh release create "v${VERSION}" dist/* \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "HID Router ${VERSION}" --notes-file notes.md --generate-notes "${flags[@]}"

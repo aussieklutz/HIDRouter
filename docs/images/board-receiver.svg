@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 380" width="860" height="380" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <title>Receiver board: Waveshare ESP32-S3-Zero, labelled</title>
+  <rect width="860" height="380" rx="18" fill="#f7f8fa"/>
+  <defs>
+    <marker id="dot2" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6"><circle cx="5" cy="5" r="4" fill="#1c1f24"/></marker>
+  </defs>
+
+  <!-- PCB: 18 x 23.5 mm, drawn about 9x -->
+  <rect x="330" y="70" width="170" height="215" rx="12" fill="#1c1c1f"/>
+  <!-- castellated pads -->
+  <g fill="#c9a227">
+    <g id="pads">
+      <rect x="326" y="120" width="10" height="9" rx="2"/><rect x="326" y="140" width="10" height="9" rx="2"/><rect x="326" y="160" width="10" height="9" rx="2"/>
+      <rect x="326" y="180" width="10" height="9" rx="2"/><rect x="326" y="200" width="10" height="9" rx="2"/><rect x="326" y="220" width="10" height="9" rx="2"/>
+      <rect x="326" y="240" width="10" height="9" rx="2"/><rect x="326" y="260" width="10" height="9" rx="2"/>
+    </g>
+    <use href="#pads" x="168"/>
+  </g>
+  <!-- USB-C on the top edge -->
+  <rect x="380" y="52" width="70" height="34" rx="10" fill="#9aa1ab" stroke="#6b7280"/>
+  <!-- chip -->
+  <rect x="372" y="150" width="86" height="86" rx="4" fill="#2e3138"/>
+  <text x="415" y="190" text-anchor="middle" font-size="11" fill="#cbd5e1" font-weight="700">ESP32-S3</text>
+  <text x="415" y="205" text-anchor="middle" font-size="10" fill="#9aa1ab">FH4R2</text>
+  <!-- buttons -->
+  <rect x="350" y="98" width="26" height="22" rx="3" fill="#e5e7eb"/><circle cx="363" cy="109" r="6" fill="#374151"/>
+  <rect x="454" y="98" width="26" height="22" rx="3" fill="#e5e7eb"/><circle cx="467" cy="109" r="6" fill="#374151"/>
+  <!-- LED -->
+  <rect x="404" y="122" width="22" height="20" rx="3" fill="#fff"/><circle cx="415" cy="132" r="6" fill="#2fa35a"/>
+  <!-- ceramic antenna -->
+  <rect x="380" y="252" width="70" height="20" rx="3" fill="#d4d8de"/>
+
+  <!-- callouts -->
+  <g font-size="14" fill="#1c1f24">
+    <path d="M415 52 L415 30" stroke="#1c1f24" stroke-width="1.3" marker-start="url(#dot2)"/>
+    <text x="440" y="26" font-weight="700">USB-C (native USB)</text>
+    <text x="440" y="44" fill="#667085" font-size="12.5">into the computer: keyboard + mouse + console</text>
+
+    <path d="M350 109 L230 120" stroke="#1c1f24" stroke-width="1.3" marker-start="url(#dot2)"/>
+    <text x="40" y="115" font-weight="700">BOOT (GPIO0)</text>
+    <text x="40" y="133" fill="#667085" font-size="12.5">hold 3 s: forget the binding</text>
+    <text x="40" y="151" fill="#667085" font-size="12.5">hold + tap RESET: flashing mode</text>
+
+    <path d="M480 109 L590 120" stroke="#1c1f24" stroke-width="1.3" marker-start="url(#dot2)"/>
+    <text x="600" y="115" font-weight="700">RESET</text>
+    <text x="600" y="133" fill="#667085" font-size="12.5">restart (binding is kept)</text>
+
+    <path d="M421 132 L548 160 L592 196" stroke="#1c1f24" stroke-width="1.3" fill="none" marker-start="url(#dot2)"/>
+    <text x="600" y="200" font-weight="700">RGB LED (GPIO21)</text>
+    <text x="600" y="218" fill="#667085" font-size="12.5">its slot's colour; dims after 30 s</text>
+    <text x="600" y="236" fill="#667085" font-size="12.5">bright = selected, dim = idle</text>
+
+    <path d="M380 262 L230 300" stroke="#1c1f24" stroke-width="1.3" marker-start="url(#dot2)"/>
+    <text x="40" y="300" font-weight="700">Ceramic antenna</text>
+    <text x="40" y="318" fill="#667085" font-size="12.5">front USB ports or a short extension</text>
+    <text x="40" y="336" fill="#667085" font-size="12.5">beat the back of a metal case</text>
+
+    <text x="600" y="320" fill="#667085" font-size="12.5">18 × 23.5 mm, about 3× life size</text>
+  </g>
+</svg>

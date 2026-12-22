@@ -1,0 +1,18 @@
+# Build output
+.pio/
+firmware/*/managed_components/
+# Generated per-board configs: sdkconfig.defaults is the only source of truth.
+# A stale sdkconfig.<board> is what silently disabled hub support last time.
+firmware/*/sdkconfig
+firmware/*/sdkconfig.*
+!firmware/*/sdkconfig.defaults
+
+# Test and tool output
+artifacts/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Go UI build output
+tools/hidrouter-ui/hidrouter-ui
+tools/hidrouter-ui/hidrouter-ui.exe

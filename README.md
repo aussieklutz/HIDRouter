@@ -1,0 +1,389 @@
+# HID Router
+
+**One USB keyboard and mouse, up to six computers.** The HID Router is an
+ESP32-S3 that your keyboard and mouse plug into. It presents them to up to six
+computers, phones and tablets (*slots*), and switches between them with one
+key. Each slot reaches its computer either over **Bluetooth LE**, like any
+wireless keyboard, or through a **USB receiver**: a thumb-sized ESP32-S3 that
+appears as an ordinary wired keyboard and mouse, so it even works in the BIOS.
+
+![Overview: keyboard and mouse into the router; the router serves Bluetooth hosts and USB receivers](docs/images/overview.svg)
+
+- **Six independent slots.** Every slot is its own Bluetooth device
+  (`HIDRTR_BLUE_3` and so on) with its own address and bond, so hosts never
+  confuse them and a computer can even be paired to two slots.
+- **Clean switching.** Held keys are released on the old computer before
+  anything reaches the new one, and keys still held during a switch are
+  ignored until you let go.
+- **Receivers for computers without Bluetooth**, or for when you need a
+  wired keyboard: boot menus, BIOS, BitLocker PIN. The radio link is
+  encrypted per receiver, and a receiver releases everything by itself if the
+  router goes quiet.
+- **A slot manager** to label, colour, reorder, pair and clear slots, over
+  USB or over Bluetooth.
+
+---
+
+## Contents
+
+- [Hardware](#hardware)
+- [Quick start](#quick-start)
+- [Everyday use](#everyday-use)
+- [The slot manager](#the-slot-manager)
+- [How it works](#how-it-works)
+- [Building](#building)
+- [CI and releases](#ci-and-releases)
+- [Troubleshooting](#troubleshooting)
+- [Documentation](#documentation)
+- [License](#license)
+
+---
+
+## Hardware
+
+| Part | Used as | Notes |
+|---|---|---|
+| **Freenove ESP32-S3-WROOM** (N8R8: 8 MB flash, 8 MB PSRAM) | the router | Two USB-C ports: one to a computer for power and the console, one for the keyboard and mouse |
+| **Waveshare ESP32-S3-Zero** (ESP32-S3FH4R2) | receivers, optional, up to six | One per computer that should get a wired keyboard and mouse |
+| USB hub | optional | To connect a separate keyboard and mouse to the router; a powered hub is safest |
+| A second ESP32-S3 board | optional | Only for the automated Bluetooth tests (`firmware/harness`) |
+
+### The router: Freenove ESP32-S3-WROOM
+
+![Freenove ESP32-S3-WROOM, labelled: UART and OTG USB-C ports, BOOT and RESET buttons, RGB LED, antenna](docs/images/board-router.svg)
+
+- **UART USB-C** (the CH343 serial chip): to a computer or a USB charger.
+  It powers the router and carries its console (a COM port), which the
+  slot manager and the developer tools use.
+- **OTG USB-C** (the ESP32-S3's own USB): your keyboard, mouse or hub. A
+  2.4 GHz mouse or keyboard dongle works too.
+- **BOOT** doubles as the slot button. Its LED shows the active slot's
+  colour.
+
+### Receivers: Waveshare ESP32-S3-Zero
+
+![Waveshare ESP32-S3-Zero, labelled: USB-C, BOOT and RESET buttons, RGB LED, ceramic antenna](docs/images/board-receiver.svg)
+
+A receiver plugs into the computer and shows up as a USB keyboard, mouse and
+media keys, plus a serial console. It has a USB-C socket, so use a short
+cable or a C-to-A adapter. A front USB port, or a short extension, gives a
+better signal than the back of a metal tower.
+
+*The board pictures are labelled illustrations, not to scale; check the
+silkscreen on your board for the port names.*
+
+---
+
+## Quick start
+
+### 1. Get the firmware
+
+Download the latest **[release](../../releases/latest)**:
+`hidrouter-router-X.Y.Z.bin`, `hidrouter-receiver-X.Y.Z.bin` and the slot
+manager for your system. To build it yourself instead, see [Building](#building).
+
+### 2. Flash the router
+
+Connect the router's **UART** USB-C port to your computer, then:
+
+```bash
+pip install esptool
+esptool --chip esp32s3 write-flash 0x0 hidrouter-router-X.Y.Z.bin
+```
+
+The board resets into flashing mode by itself. If you'd rather not install
+anything, Espressif's browser flasher, [esptool-js](https://espressif.github.io/esptool-js/),
+works in Chrome or Edge: connect, then add the file at `0x0`.
+
+### 3. Connect your keyboard and mouse
+
+Plug them, or a hub with both, into the **OTG** port. The LED shows slot 1's
+colour (red).
+
+### 4. Pair a Bluetooth host
+
+1. Pick a slot: hold **Scroll Lock** and press **1**–**6**.
+2. Hold the router's **BOOT** button for 1.5 s, until the LED turns white.
+   The slot is now discoverable for two minutes.
+3. On the computer, phone or tablet, add a Bluetooth device and choose
+   `HIDRTR_<COLOUR>_<N>` (for example `HIDRTR_GREEN_2`).
+4. When it shows a 6-digit code, type the code on the **router's** keyboard
+   and press **Enter**.
+
+The slot remembers the host. Switching back to it later reconnects in about a
+second.
+
+### 5. Add a receiver (optional)
+
+1. Flash it: plug the S3-Zero into your computer, hold **BOOT**, tap
+   **RESET**, release BOOT, then
+
+   ```bash
+   esptool --chip esp32s3 write-flash 0x0 hidrouter-receiver-X.Y.Z.bin
+   ```
+
+   Unplug it and plug it back in to start the new firmware.
+2. Bind it: select an **empty** slot on the router, then plug the receiver
+   into the router's OTG port (or its hub) for a moment. It flashes three
+   times and takes on that slot's colour. The encryption key is exchanged over
+   the cable, never over the air.
+3. Plug the receiver into the computer it should serve. Done.
+
+Later updates don't need the buttons: the developer tool
+`hidrouter flash receiver` puts a running receiver into flashing mode itself.
+
+---
+
+## Everyday use
+
+### Hotkeys
+
+On the keyboard plugged into the router. The defaults:
+
+| Keys | Does |
+|---|---|
+| **Scroll Lock + 1–6** | Go straight to that slot |
+| **Scroll Lock tap** | Back to the previous slot. After `Scroll Lock + 4` on slot 1, tap to return to 1, and tap again to return to 4. The router waits about 0.3 s to make sure it isn't a double tap |
+| **Scroll Lock double tap** | Next slot in order |
+| **Scroll Lock hold (1 s)** | Hotkeys off for 30 s: Scroll Lock, Pause and digits go to the computer, for when a program needs them |
+| **Pause** | Same as Scroll Lock. Many keyboards send Pause's press and release together, so use Scroll Lock for holds and digit combinations |
+
+Tap, double tap and hold can each be set to *previous slot*, *next slot*,
+*hotkeys off for 30 s*, *pair or clear the current slot*, or *nothing*. Pause
+can be turned off as a hotkey, and so can Scroll Lock + digit. Change them in
+the slot manager or with `config hotkey_tap …`
+([serial protocol](docs/serial-protocol.md)).
+
+**Always:** Scroll Lock and Pause never reach a computer (outside the 30 s
+bypass), and the keyboard's Power and Sleep keys are blocked.
+
+### Router button (BOOT)
+
+| Press | Does |
+|---|---|
+| Short | Next slot |
+| Hold 1.5 s (LED turns white) on an **empty** slot | Pair a Bluetooth host |
+| Hold 1.5 s on an **occupied** slot | Clear it: the Bluetooth bond is removed and the slot gets a new address (remove the old entry on that host too); a receiver is unbound |
+
+### While pairing
+
+Type the 6-digit code shown on the host on the router's keyboard, then
+**Enter**. **Backspace** corrects a digit; **Esc** cancels. Without a USB
+keyboard, pairing falls back to Just Works.
+
+### LEDs
+
+| Router LED (in the active slot's colour) | Means |
+|---|---|
+| Steady | Connected: the host, or the slot's receiver, is there |
+| Flashes the slot number (1–6 flashes), pauses, repeats | Waiting for the slot's host to connect |
+| Dim flashes of the slot number every 2 s | The slot is empty |
+| Quick flashes | Switching slots |
+| Fast blink | Pairing: the slot is discoverable |
+| Alternating with white | Type the code from the host |
+| White | BOOT held long enough to pair or clear: let go |
+| Red rapid blink | Something failed (the slot manager or `events` says what) |
+
+| Receiver LED | Means |
+|---|---|
+| Bright, slot colour | Selected: your typing goes to this computer |
+| Dim, slot colour | Bound, another slot is active (its radio dozes to save power) |
+| Short blink each second | Can't hear the router |
+| White blink every 2 s | Not bound to a slot |
+| Three quick flashes | Just bound |
+
+Both LEDs drop to a quarter of their brightness 30 s after their last change.
+
+### Receivers and power
+
+A receiver lets its radio doze (waking for 10 ms every 100 ms) when its slot
+isn't selected, its computer is asleep, its router is quiet, or nobody has
+used it for 5 minutes. While it's the active slot and in use, it never dozes,
+so there's no extra latency. Selecting its slot, or the first key after 5
+idle minutes, wakes it within about a tenth of a second. It runs at 80 MHz and
+transmits at 12 dBm by default. Its radio power (low 9, default 12, high
+15 dBm) is set per receiver on the router, in the slot manager or with
+`receiver power N low|default|high`, and each receiver's temperature shows
+there too.
+
+---
+
+## The slot manager
+
+![The slot manager: six slot cards with colours, status and actions; names and addresses are covered](docs/images/ui-light.png)
+
+`hidrouter-ui` is a small program that opens a page in your browser:
+
+- **Label** each slot ("Desk PC", "Work laptop"). Labels stay on the router.
+- **Reorder** slots by dragging one card onto another. The host or receiver
+  moves with the slot, so nothing needs re-pairing, and the active slot stays
+  active under its new number. Colours stay with the slot numbers, and
+  receivers change their LED to match straight away.
+- **Pick a colour** for each slot from eight; each colour belongs to one
+  slot. The Bluetooth name follows the colour (`HIDRTR_PURPLE_2`).
+- **Use**, **Pair host** and **Clear** each slot, with a countdown while
+  pairing.
+- **Configure the hotkeys.**
+
+It follows the system's light or dark theme:
+
+![The slot manager in the dark theme](docs/images/ui-dark.png)
+
+**How it connects.** Over USB if the router's UART port is plugged into this
+computer; that way every slot can be managed. Otherwise over Bluetooth,
+through the slot this computer is paired with. Only that slot's bonded host
+can use the Bluetooth channel. Switching to another slot ends the
+Bluetooth connection, so the page asks before doing that.
+
+**Running it.** Download `hidrouter-ui` from the [releases](../../releases/latest)
+and run it. Running it again while it's open just opens another tab; only one
+copy ever talks to the router. `hidrouter-ui -demo` shows a simulated router,
+which needs no hardware. It listens on `127.0.0.1` only, and each run has its
+own access token.
+
+---
+
+## How it works
+
+```
+USB keyboard ─┐                ┌── Bluetooth LE HID ──► phone, tablet, laptop (slots paired over BLE)
+USB mouse ────┤ hub ─► router ─┤
+              ┘                └── ESP-NOW (AES-CCM) ─► receiver ─► USB ─► computer (receiver slots)
+```
+
+- **Slots are identities.** Each slot has its own static random Bluetooth
+  address, name and bond, stored in its own record. The Bluetooth stack only
+  ever sees the active slot's record, so switching slots is switching
+  records ([edge cases](docs/ble-pairing-edge-cases.md)).
+- **One input pipeline** merges every keyboard and mouse, applies the
+  hotkeys, and masks keys held across a switch. A report scheduler then sends
+  to the active host in order, with mouse motion coalesced, never dropped.
+- **Receivers** get a random 128-bit key over the USB cable when bound. Every
+  radio frame is sealed with AES-128-CCM, numbered so replays are rejected,
+  and echoes the other side's boot number, so recordings from before a reboot
+  are refused. Keys and buttons are sent as state and queued until
+  acknowledged; a receiver releases everything after 150 ms without the
+  router ([receivers](docs/receivers.md)).
+- **`router_core`**, the logic above, is plain C++ with unit tests that run on
+  a PC. The firmware around it handles USB host, NimBLE, ESP-NOW, NVS and the
+  LED ([architecture](docs/architecture.md)).
+
+---
+
+## Building
+
+Everything builds from one repository: three firmware projects (ESP-IDF 6 via
+PlatformIO), the `router_core` unit tests, the Python developer tools and the
+Go slot manager.
+
+### With the dev container (easiest)
+
+Open the repository in VS Code and choose **Reopen in Container**, or open it
+in GitHub Codespaces. You get PlatformIO, the ESP32-S3 toolchain, Python, Go
+and a C++ compiler. The first build downloads about 1 GB of toolchain into a
+volume that is kept between rebuilds.
+
+```bash
+bash tests/host/run.sh                 # router_core unit tests
+pio run -d firmware/router             # router   -> firmware/router/.pio/build/router/
+pio run -d firmware/receiver           # receiver -> firmware/receiver/.pio/build/receiver/
+pio run -d firmware/harness            # test harness (optional)
+(cd tools/hidrouter-ui && go build .)  # slot manager
+```
+
+**Flashing** needs USB access, which containers don't get on Windows or
+macOS: build in the container and flash from the host (`esptool` or
+`hidrouter flash`, below). On a Linux host, the container can be given the
+serial devices; see `.devcontainer/devcontainer.json`.
+
+### On your own machine
+
+Python 3.9+, Go 1.23+, and clang++ or g++:
+
+```bash
+pip install -r requirements.txt
+pip install -e .                        # the `hidrouter` developer tool
+bash tests/host/run.sh
+python -m platformio run -d firmware/router
+python -m platformio run -d firmware/receiver
+(cd tools/hidrouter-ui && go build .)
+```
+
+### Developer tools
+
+`hidrouter` finds boards by asking them (`hello`), not by COM number:
+
+```bash
+hidrouter ports                       # which board is on which port
+hidrouter flash router                # build and flash (first time: --port COMx)
+hidrouter flash receiver              # flashes a running receiver hands-free
+hidrouter router state                # any console command: state, events, receivers, config ...
+hidrouter bind 3                      # bind the receiver plugged into this PC to slot 3
+hidrouter watch                       # live events
+python -m pytest tests/hw -v          # hardware journeys (router + harness / receiver)
+```
+
+Every run keeps raw logs in `artifacts/runs/`. The console protocol is in
+[docs/serial-protocol.md](docs/serial-protocol.md).
+
+### Layout
+
+| Path | What |
+|---|---|
+| `firmware/router/` | Router firmware (NimBLE, USB host, ESP-NOW) |
+| `firmware/router/components/router_core/` | Hardware-independent logic, unit tested on the PC |
+| `firmware/receiver/` | Receiver firmware (ESP-NOW in, USB HID out) |
+| `firmware/harness/` | Test harness: a scriptable Bluetooth HID host |
+| `firmware/common/components/` | Radio and JSON code shared by router and receiver |
+| `tools/hidrouter/` | Python developer tools and CLI |
+| `tools/hidrouter-ui/` | The slot manager (Go, local web UI) |
+| `tests/host/`, `tests/hw/` | Unit tests; hardware journeys |
+| `docs/` | Design notes |
+
+---
+
+## CI and releases
+
+- **Every push and pull request** ([ci.yml](.github/workflows/ci.yml)) runs
+  the unit tests, checks the Python tools, vets and builds the slot manager
+  for Linux and Windows, and builds all three firmwares. The images are
+  attached to the run.
+- **Releases** ([release.yml](.github/workflows/release.yml)): in the
+  **Actions** tab, run **Release** with a version such as `3.1.0`. It checks
+  the version and runs the tests, then builds every firmware with that
+  version stamped in. For each board it produces a single image to write at
+  `0x0`, plus an app-only image. It builds the slot manager for Windows and
+  Linux, adds SHA-256 checksums, and publishes all of it as release `v3.1.0`
+  with generated notes.
+
+Flash the router and all receivers from the same release: they share one
+radio protocol.
+
+---
+
+## Troubleshooting
+
+| Symptom | Try |
+|---|---|
+| The host can't pair, or pairs and drops | Remove the old `HIDRTR_…` entry on the host, then pair again. Clearing a slot gives it a new address, so old entries never come back to life |
+| Keyboard or mouse ignored | `hidrouter router usb` lists what the router sees. Use the **OTG** port; with several devices, a powered hub |
+| Receiver blinks once a second | It can't hear the router: is the router on, and is the receiver bound to this router? Move it to a front port or an extension |
+| Receiver blinks white | Not bound: plug it into the router while an empty slot is selected |
+| A program needs Scroll Lock or Pause | Hold Scroll Lock for 1 s: hotkeys are off for 30 s |
+| `hidrouter` can't find a board | Close the slot manager (it holds the router's port), or pass `--port` |
+
+---
+
+## Documentation
+
+- [docs/receivers.md](docs/receivers.md): receivers, binding, the radio protocol, failsafes
+- [docs/serial-protocol.md](docs/serial-protocol.md): every console command and event, over USB and Bluetooth
+- [docs/architecture.md](docs/architecture.md): tasks, ownership, latency, timing constants
+- [docs/ble-pairing-edge-cases.md](docs/ble-pairing-edge-cases.md): Bluetooth identity, pairing and switching cases handled
+- [docs/lessons-learned.md](docs/lessons-learned.md): what earlier versions got wrong, and why the design is as it is
+
+## License
+
+Copyright 2026 aussieklutz. Licensed under the
+[Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE) for third-party
+components.

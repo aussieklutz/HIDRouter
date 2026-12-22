@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HID Router</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1c1f24; --muted: #667085; --line: #e3e6eb;
+    --accent: #2f6fde; --danger: #c43d3d; --ok: #1f8a4c; --warn: #b7791f; --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
+    --red: #e04848; --green: #2fa35a; --blue: #3a78e0; --white: #c9ced6; --cyan: #1fa7b5; --orange: #ec8a25; --purple: #7b4ee0; --magenta: #c645b8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14161a; --card: #1d2026; --text: #e7e9ee; --muted: #9aa3b2; --line: #2c313a; --accent: #6b9cf0; --danger: #e06666; --ok: #4cc27d; --warn: #e0b04f; --shadow: none; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 16px 24px; border-bottom: 1px solid var(--line); background: var(--card); flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 650; }
+  .link { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.on { background: var(--ok); }
+  .dot.off { background: var(--danger); }
+  .spacer { flex: 1; }
+  main { max-width: 1080px; margin: 0 auto; padding: 20px 16px 40px; }
+  .banner { padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; border: 1px solid var(--line); background: var(--card); }
+  .banner.warn { border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); }
+  .banner.pair { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
+  .hint { color: var(--muted); margin: 0 0 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+  .card { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 14px 12px 20px; box-shadow: var(--shadow); cursor: grab; transition: border-color .15s, transform .15s; }
+  .card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 6px; border-radius: 10px 0 0 10px; background: var(--c); }
+  .card.active { border-color: var(--c); box-shadow: 0 0 0 1px var(--c) inset, var(--shadow); }
+  .card.dragging { opacity: .45; }
+  .card.drop { transform: scale(1.015); border-style: dashed; border-color: var(--accent); }
+  .top { display: flex; align-items: center; gap: 8px; }
+  .num { font-weight: 700; font-size: 15px; }
+  .name { color: var(--muted); font-size: 12px; font-family: ui-monospace, Consolas, monospace; }
+  .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .badge.active { color: var(--c); border-color: var(--c); font-weight: 600; }
+  .label { width: 100%; margin: 10px 0 6px; font: inherit; font-size: 16px; font-weight: 600; color: var(--text); background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 4px 6px; margin-left: -6px; }
+  .label:hover { border-color: var(--line); }
+  .label:focus { outline: none; border-color: var(--accent); background: var(--bg); }
+  .label::placeholder { color: var(--muted); font-weight: 400; }
+  .meta { color: var(--muted); font-size: 12.5px; min-height: 36px; }
+  .meta b { color: var(--text); font-weight: 600; }
+  .actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
+  .swatches { display: flex; gap: 6px; margin-top: 10px; }
+  .power { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .power select { font-size: 13px; padding: 4px 6px; }
+  .swatch { width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 2px solid var(--card); background: var(--s); box-shadow: 0 0 0 1px var(--line); }
+  .swatch.current { box-shadow: 0 0 0 2px var(--text); }
+  .swatch:disabled { opacity: .18; cursor: not-allowed; }
+  .swatch.current:disabled { opacity: 1; cursor: default; }
+  .swatch:hover:not(:disabled) { box-shadow: 0 0 0 2px var(--accent); }
+  button { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--danger); }
+  button:disabled { opacity: .5; cursor: default; }
+  .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: calc(100% - 32px); }
+  .toast.show { opacity: .94; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin-top: 22px; box-shadow: var(--shadow); }
+  .panel h2 { font-size: 15px; margin: 0 0 4px; }
+  .panel p { margin: 0 0 14px; color: var(--muted); }
+  .settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 18px; }
+  .settings label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--muted); }
+  .settings label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
+  select { font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+  select:focus, input[type=checkbox]:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  @media (max-width: 520px) { header { padding: 12px 16px; } .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>HID Router</h1>
+  <div class="link"><span id="dot" class="dot"></span><span id="link">Connecting…</span></div>
+  <div class="spacer"></div>
+  <button id="reconnect" title="Search for the router again">Reconnect</button>
+</header>
+<main>
+  <div id="banners"></div>
+  <p class="hint">Drag a slot onto another to swap them: the host moves with its bond, so nothing needs re-pairing, and colours stay with the slot numbers. Click a name to label it; pick any free colour for a slot.</p>
+  <div id="grid" class="grid"></div>
+  <section id="hotkeys" class="panel" hidden>
+    <h2>Hotkeys</h2>
+    <p>What Scroll Lock (or Pause) does on the router's keyboard. Changes apply at once and are kept by the router.</p>
+    <div class="settings">
+      <label>Tap<select data-key="hotkey_tap"></select></label>
+      <label>Double tap<select data-key="hotkey_double_tap"></select></label>
+      <label>Hold (1 s)<select data-key="hotkey_hold"></select></label>
+      <label>Hotkey keys<select data-key="hotkey_keys">
+        <option value="both">Scroll Lock and Pause</option>
+        <option value="scroll_lock">Scroll Lock only</option>
+        <option value="pause">Pause only</option>
+      </select></label>
+      <label class="check"><input type="checkbox" data-key="hotkey_digits"> Hotkey + 1–6 jumps to that slot</label>
+    </div>
+  </section>
+</main>
+<div id="toast" class="toast"></div>
+<script>
+const token = new URLSearchParams(location.hash.slice(1)).get("t") || "";
+let state = null, receivers = {}, link = {}, passkeyDigits = -1, dragFrom = 0, refreshTimer = 0;
+const PALETTE = ["red", "green", "blue", "white", "cyan", "orange", "purple", "magenta"];
+const HOTKEY_ACTIONS = [
+  ["previous", "Back to the previous slot"],
+  ["next", "Next slot"],
+  ["bypass", "Hotkeys off for 30 s"],
+  ["pair_clear", "Pair, or clear, the current slot"],
+  ["none", "Nothing"],
+];
+let config = null;
+
+for (const sel of document.querySelectorAll("#hotkeys select")) {
+  if (sel.options.length === 0) {
+    sel.innerHTML = HOTKEY_ACTIONS.map(([v, text]) => `<option value="${v}">${text}</option>`).join("");
+  }
+}
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+
+function toast(text) {
+  const t = $("toast");
+  t.textContent = text;
+  t.classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove("show"), 3200);
+}
+
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: body ? "POST" : "GET",
+    headers: {"X-Token": token, "Content-Type": "application/json"},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+async function cmd(command) {
+  const r = await api("/api/cmd", {cmd: command});
+  if (!r.ok) throw new Error(r.error || "failed");
+  return r.result;
+}
+
+async function run(command, done) {
+  try {
+    await cmd(command);
+    if (done) toast(done);
+  } catch (e) {
+    toast(`${command}: ${e.message}`);
+  }
+  scheduleRefresh(50);
+}
+
+async function refresh() {
+  if (!link.connected) { render(); return; }
+  try {
+    state = await cmd("state");
+    if (!config) config = await cmd("config");
+    if (state.slots.some((s) => s.receiver)) {
+      const hub = await cmd("receivers");
+      receivers = Object.fromEntries((hub.slots || []).map((s) => [s.slot, s]));
+    } else {
+      receivers = {};
+    }
+  } catch (e) {
+    toast(e.message);
+  }
+  render();
+}
+
+function scheduleRefresh(ms = 150) {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(refresh, ms);
+}
+
+// Over Bluetooth this tool rides on the active slot's connection.
+function cutsOffTool(slot) {
+  return link.transport === "ble" && state && slot !== state.link.active_slot;
+}
+
+function confirmCutOff(slot, what) {
+  if (!cutsOffTool(slot)) return true;
+  return confirm(`${what} disconnects this computer from the router (it is connected over Bluetooth through slot ${state.link.active_slot}). Continue?`);
+}
+
+function slotMeta(s, active) {
+  const conn = state.conn || {};
+  if (s.receiver) {
+    const r = receivers[s.slot] || {};
+    const online = r.online ? `<b>online</b>, RSSI ${r.rssi} dBm` : "offline";
+    const temp = Number.isFinite(r.temp_c) ? `, ${r.temp_c} °C` : "";
+    return `USB receiver ${esc(s.receiver_mac || r.mac || "")}<br>${online}${temp}${r.usb_mounted === false ? ", not plugged into a computer" : ""}`;
+  }
+  if (s.paired) {
+    const here = active && conn.up && conn.slot === s.slot;
+    const status = here ? `<b>connected</b>${conn.encrypted ? ", encrypted" : ""}` : active ? "waiting for the host" : "idle";
+    return `Bluetooth host ${esc(s.peer || "")}<br>${status}`;
+  }
+  if (state.link.pairing_slot === s.slot) {
+    return `<b>pairing</b>: connect to ${esc(s.name)} on the host (${Math.ceil(state.link.pairing_remaining_ms / 1000)} s left)`;
+  }
+  return "Empty: pair a Bluetooth host or plug a receiver into the router";
+}
+
+function render() {
+  const connected = !!link.connected;
+  $("dot").className = "dot " + (connected ? "on" : "off");
+  $("link").textContent = connected
+    ? `${link.detail}${link.firmware ? ` · firmware ${link.firmware}` : ""}`
+    : (link.error ? `Not connected: ${link.error}` : "Searching for the router…");
+
+  const banners = [];
+  if (connected && state && (state.input || {}).hotkeys_off_ms > 0) {
+    banners.push(`<div class="banner warn">Hotkeys are off for another ${Math.ceil((state.input || {}).hotkeys_off_ms / 1000)} s: Scroll Lock, Pause and digits go to the computer.</div>`);
+  }
+  if (connected && link.transport === "ble") {
+    banners.push(`<div class="banner warn">Connected over Bluetooth through the active slot. Selecting, pairing or clearing another slot disconnects this computer; plug the router in over USB to manage every slot freely.</div>`);
+  }
+  if (connected && state && state.link.pairing_slot > 0) {
+    const s = state.slots[state.link.pairing_slot - 1];
+    const typing = passkeyDigits >= 0 ? ` Typed ${passkeyDigits} of 6 digits.` : "";
+    banners.push(`<div class="banner pair">Pairing <b>${esc(s.name)}</b>. On the host, connect to it; when it shows a 6-digit code, type it on the router's keyboard and press Enter.${typing} <button data-act="cancel">Cancel</button></div>`);
+  }
+  $("banners").innerHTML = banners.join("");
+
+  const grid = $("grid");
+  renderHotkeys(connected);
+  if (!state || !connected) {
+    grid.innerHTML = "";
+    return;
+  }
+  const focused = document.activeElement && document.activeElement.classList.contains("label") ? document.activeElement.dataset.slot : null;
+  if (focused) return; // do not clobber a label being edited
+  const active = state.link.active_slot;
+  const owner = Object.fromEntries(state.slots.map((s) => [s.color, s.slot]));
+  grid.innerHTML = state.slots.map((s) => {
+    const isActive = s.slot === active;
+    const kind = s.receiver ? "Receiver" : s.paired ? "Bluetooth" : "Empty";
+    const occupied = s.receiver || s.paired;
+    const pairing = state.link.pairing_slot === s.slot;
+    return `<div class="card${isActive ? " active" : ""}" draggable="true" data-slot="${s.slot}" style="--c: var(--${s.color})">
+      <div class="top">
+        <span class="num">${s.slot}</span><span class="name">${esc(s.name)}</span>
+        <span class="spacer"></span>
+        ${isActive ? `<span class="badge active">Active</span>` : ""}
+        <span class="badge">${kind}</span>
+      </div>
+      <input class="label" data-slot="${s.slot}" value="${esc(s.label)}" placeholder="Add a label" maxlength="32" draggable="false">
+      <div class="meta">${slotMeta(s, isActive)}</div>
+      ${s.receiver ? `<label class="power">Radio power
+        <select data-power-slot="${s.slot}">
+          ${[["low", "Low (9 dBm)"], ["default", "Default (12 dBm)"], ["high", "High (15 dBm)"]]
+            .map(([v, t]) => `<option value="${v}"${(s.receiver_power || "default") === v ? " selected" : ""}>${t}</option>`).join("")}
+        </select></label>` : ""}
+      <div class="swatches" role="group" aria-label="Slot colour">
+        ${PALETTE.map((c) => {
+          const taken = owner[c] && owner[c] !== s.slot;
+          const title = c === s.color ? `${c} (current)` : taken ? `${c}: used by slot ${owner[c]}` : `Make slot ${s.slot} ${c}`;
+          return `<button class="swatch${c === s.color ? " current" : ""}" style="--s: var(--${c})" title="${title}" aria-label="${title}"
+            data-act="color" data-slot="${s.slot}" data-color="${c}" ${taken || c === s.color ? "disabled" : ""}></button>`;
+        }).join("")}
+      </div>
+      <div class="actions">
+        ${isActive ? "" : `<button class="primary" data-act="select" data-slot="${s.slot}">Use</button>`}
+        ${!occupied && !pairing ? `<button data-act="pair" data-slot="${s.slot}">Pair host</button>` : ""}
+        ${occupied ? `<button class="danger" data-act="clear" data-slot="${s.slot}">Clear</button>` : ""}
+      </div>
+    </div>`;
+  }).join("");
+}
+
+function renderHotkeys(connected) {
+  const panel = $("hotkeys");
+  panel.hidden = !connected || !config;
+  if (panel.hidden) return;
+  for (const el of panel.querySelectorAll("[data-key]")) {
+    if (el === document.activeElement) continue;
+    if (el.type === "checkbox") el.checked = config[el.dataset.key] === "on";
+    else el.value = config[el.dataset.key];
+  }
+}
+
+document.addEventListener("change", async (e) => {
+  const sel = e.target.closest("select[data-power-slot]");
+  if (!sel) return;
+  const slot = Number(sel.dataset.powerSlot);
+  await run(`receiver power ${slot} ${sel.value}`, `Slot ${slot} radio power: ${sel.value}`);
+});
+
+$("hotkeys").addEventListener("change", async (e) => {
+  const el = e.target.closest("[data-key]");
+  if (!el) return;
+  const value = el.type === "checkbox" ? (el.checked ? "on" : "off") : el.value;
+  try {
+    config = await cmd(`config ${el.dataset.key} ${value}`);
+    toast("Hotkeys updated");
+  } catch (err) {
+    toast(err.message);
+  }
+  render();
+});
+
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-act]");
+  if (!b) return;
+  const slot = Number(b.dataset.slot);
+  const s = state && state.slots[slot - 1];
+  switch (b.dataset.act) {
+    case "select":
+      if (confirmCutOff(slot, `Switching to slot ${slot}`)) run(`select ${slot}`);
+      break;
+    case "pair":
+      if (!confirmCutOff(slot, `Pairing slot ${slot}`)) break;
+      try {
+        if (slot !== state.link.active_slot) await cmd(`select ${slot}`);
+        await cmd("pair");
+        passkeyDigits = -1;
+      } catch (err) { toast(err.message); }
+      scheduleRefresh(50);
+      break;
+    case "clear": {
+      const what = s.receiver ? "unbinds its receiver" : `removes the bond; also remove ${s.name} from that host's Bluetooth devices`;
+      if (confirm(`Clear slot ${slot}${s.label ? ` (${s.label})` : ""}? This ${what}.`) &&
+          (slot !== state.link.active_slot || link.transport !== "ble" || confirm("This is the slot this computer is connected through; clearing it disconnects this tool. Continue?"))) {
+        run(`clear ${slot}`, `Slot ${slot} cleared`);
+      }
+      break;
+    }
+    case "cancel":
+      run("cancel");
+      break;
+    case "color":
+      run(`color ${slot} ${b.dataset.color}`, `Slot ${slot} is now ${b.dataset.color.toUpperCase()}`);
+      break;
+  }
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.target.classList.contains("label") && (e.key === "Enter" || e.key === "Escape")) {
+    if (e.key === "Escape") e.target.value = state.slots[e.target.dataset.slot - 1].label;
+    e.target.blur();
+  }
+});
+
+document.addEventListener("focusout", (e) => {
+  if (!e.target.classList.contains("label")) return;
+  const slot = Number(e.target.dataset.slot);
+  const value = e.target.value.trim();
+  if (state && value !== state.slots[slot - 1].label) {
+    run(`label ${slot} ${value}`);
+  } else {
+    setTimeout(render, 0);
+  }
+});
+
+document.addEventListener("dragstart", (e) => {
+  const card = e.target.closest(".card");
+  if (!card) return;
+  dragFrom = Number(card.dataset.slot);
+  card.classList.add("dragging");
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", String(dragFrom));
+});
+document.addEventListener("dragend", (e) => {
+  document.querySelectorAll(".card").forEach((c) => c.classList.remove("dragging", "drop"));
+});
+document.addEventListener("dragover", (e) => {
+  const card = e.target.closest(".card");
+  if (!card || !dragFrom || Number(card.dataset.slot) === dragFrom) return;
+  e.preventDefault();
+  document.querySelectorAll(".card.drop").forEach((c) => c !== card && c.classList.remove("drop"));
+  card.classList.add("drop");
+});
+document.addEventListener("drop", (e) => {
+  const card = e.target.closest(".card");
+  if (!card || !dragFrom) return;
+  e.preventDefault();
+  const to = Number(card.dataset.slot);
+  const from = dragFrom;
+  dragFrom = 0;
+  if (to !== from) run(`swap ${from} ${to}`, `Swapped slots ${from} and ${to}`);
+});
+
+$("reconnect").addEventListener("click", () => api("/api/reconnect").catch((e) => toast(e.message)));
+
+function listen() {
+  const events = new EventSource(`/api/events?t=${encodeURIComponent(token)}`);
+  events.onmessage = (m) => {
+    const ev = JSON.parse(m.data);
+    if (ev.evt === "link") {
+      const was = link.connected;
+      link = ev.status;
+      if (link.connected && !was) { config = null; refresh(); } else render();
+      return;
+    }
+    if (ev.evt === "passkey_typing") passkeyDigits = ev.digits;
+    if (ev.evt === "hotkeys") toast(ev.enabled ? "Hotkeys back on" : `Hotkeys off for ${ev.seconds} s`);
+    if (ev.evt === "passkey_requested") passkeyDigits = 0;
+    if (ev.evt === "pairing_complete" || ev.evt === "bond_stored") toast(`Paired slot ${ev.slot}`);
+    if (ev.evt === "subscribe" || ev.evt === "conn_params") return;
+    scheduleRefresh();
+  };
+}
+
+if (!token) {
+  document.body.innerHTML = "<main><p>Open the link printed by hidrouter-ui (it carries an access token).</p></main>";
+} else {
+  listen();
+  setInterval(() => { if (state && (state.link.pairing_slot > 0 || (state.input || {}).hotkeys_off_ms > 0)) refresh(); }, 1000);
+}
+</script>
+</body>
+</html>
