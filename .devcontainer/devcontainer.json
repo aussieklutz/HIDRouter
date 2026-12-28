@@ -1,0 +1,29 @@
+{
+  "name": "HID Router",
+  "build": { "dockerfile": "Dockerfile" },
+  "remoteUser": "vscode",
+  "mounts": [
+    // ESP-IDF toolchains and PlatformIO packages (~1 GB): downloaded once, kept across rebuilds.
+    "source=hidrouter-platformio,target=/home/vscode/.platformio,type=volume",
+    "source=hidrouter-gomod,target=/home/vscode/go/pkg/mod,type=volume"
+  ],
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "platformio.platformio-ide",
+        "ms-python.python",
+        "golang.go",
+        "ms-vscode.cpptools"
+      ],
+      "settings": {
+        "platformio-ide.useBuiltinPython": false,
+        "platformio-ide.useBuiltinPIOCore": false
+      }
+    }
+  }
+  // Flashing from the container works on Linux hosts only (Docker on Windows
+  // and macOS cannot pass USB serial devices through). To try it, add:
+  //   "runArgs": ["--device=/dev/ttyACM0", "--device=/dev/ttyUSB0"]
+  // Otherwise build here and flash from the host (README: "Flashing").
+}

@@ -1,0 +1,21 @@
+HID Router
+Copyright 2026 aussieklutz
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The firmware and the slot manager are built with, and the release images
+contain, third-party software under its own licences:
+
+- ESP-IDF and its components (Espressif Systems), Apache-2.0
+- Apache Mynewt NimBLE (via ESP-IDF), Apache-2.0
+- TinyUSB and esp_tinyusb, MIT / Apache-2.0
+- mbedTLS (via ESP-IDF), Apache-2.0
+- espressif/usb_host_hid and espressif/led_strip components, Apache-2.0
+- The Rust firmware crates: esp-idf-sys, esp-idf-hal, esp-idf-svc, embuild,
+  ldproxy, espflash and the `log` crate, MIT / Apache-2.0. This includes the
+  vendored, patched esp-idf-sys 0.39.0 under
+  `rust/firmware/receiver/vendor/esp-idf-sys`.
+
+The hidrouter-ui binaries include go.bug.st/serial (BSD-3-Clause),
+tinygo.org/x/bluetooth (BSD-3-Clause), github.com/saltosystems/winrt-go
+(MIT), github.com/go-ole/go-ole (MIT) and golang.org/x/sys (BSD-3-Clause).

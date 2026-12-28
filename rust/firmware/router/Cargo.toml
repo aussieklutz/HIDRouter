@@ -1,0 +1,43 @@
+[package]
+name = "hidrouter-router"
+version = "0.0.2"
+edition = "2021"
+resolver = "2"
+rust-version = "1.82"
+
+[[bin]]
+name = "hidrouter-router"
+path = "src/main.rs"
+harness = false
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+
+[profile.dev]
+debug = true
+opt-level = "z"
+
+[dependencies]
+log = "0.4"
+esp-idf-svc = "0.54"
+hidrouter-core = { path = "../../crates/hidrouter-core" }
+
+[build-dependencies]
+embuild = "0.33.7"
+
+[package.metadata.esp-idf-sys]
+esp_idf_version = "v6.0.3"
+esp_idf_tools_install_dir = "global"
+esp_idf_sdkconfig_defaults = ["sdkconfig.defaults"]
+extra_components = [
+    { component_dirs = ["components", "../../../firmware/common/components", "../../../firmware/router/components"], bindings_header = "components/hidrouter_router_hal/include/hidrouter_router_hal.h", bindings_module = "hidrouter_router_hal" },
+    { remote_component = { name = "espressif/usb_host_hid", version = "^1.2.0" } },
+    { remote_component = { name = "espressif/led_strip", version = "^3.0.0" } },
+]
+
+# esp-idf-sys 0.39.0 still checks libc's `flock`, which libc 0.2.190+ no longer
+# declares for `target_os = "espidf"`. Reuse the receiver's patched copy.
+[patch.crates-io]
+esp-idf-sys = { path = "../receiver/vendor/esp-idf-sys" }

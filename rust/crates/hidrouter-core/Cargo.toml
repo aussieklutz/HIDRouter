@@ -1,0 +1,17 @@
+[package]
+name = "hidrouter-core"
+version = "0.0.2"
+edition = "2021"
+rust-version = "1.75"
+license = "Apache-2.0"
+description = "HID Router portable core: link protocol, scheduling, HID decoding and slot policy"
+
+# This crate is no_std + alloc and has no external dependencies, so it builds
+# for the ESP32-S3 firmware and for host unit tests alike.
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+
+[features]
+default = []

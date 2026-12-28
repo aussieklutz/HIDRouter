@@ -1,0 +1,169 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PLATFORMIO_VERSION: "6.1.19"
+  ESP_IDF_VERSION: "v6.0.3"
+
+jobs:
+  rust-core:
+    name: Rust core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: cargo test
+        run: cargo test --manifest-path rust/Cargo.toml
+
+  unit-tests:
+    name: C reference unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run (g++, -Werror)
+        run: CXX=g++ bash tests/host/run.sh
+
+  python:
+    name: Python tooling
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt && pip install -e .
+      - name: Compile
+        run: python -m compileall -q tools tests
+      - name: CLI starts
+        run: hidrouter --help
+      - name: Hardware journeys collect (they skip without boards)
+        run: python -m pytest tests/hw --collect-only -q
+
+  slot-manager:
+    name: Slot manager (Go)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/hidrouter-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/hidrouter-ui/go.mod
+          cache-dependency-path: tools/hidrouter-ui/go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: vet (Linux and Windows)
+        run: |
+          go vet ./...
+          GOOS=windows go vet ./...
+      - name: build
+        run: |
+          go build -o /dev/null .
+          GOOS=windows GOARCH=amd64 go build -o /dev/null .
+
+  firmware-rust:
+    name: Rust firmware (${{ matrix.project }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [router, receiver]
+    env:
+      MCU: esp32s3
+      ESP_IDF_TOOLS_INSTALL_DIR: global
+      CARGO_TARGET_DIR: target
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust for Xtensa
+        # Pinned past v1.7.0: only main has the github-token input. On Forgejo
+        # the injected GITHUB_TOKEN is invalid for api.github.com, so set
+        # GH_API_TOKEN to a GitHub PAT; on GitHub it defaults to github.token.
+        uses: esp-rs/xtensa-toolchain@7e0506d8fb6bb8b1e0c7f543d97d4edebaf33d22
+        with:
+          default: true
+          version: "1.100.0.0"
+          buildtargets: esp32s3
+          ldproxy: true
+          github-token: ${{ secrets.GH_API_TOKEN }}
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - name: Cache ESP-IDF tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.espressif
+          key: esp-idf-${{ runner.os }}-${{ env.ESP_IDF_VERSION }}-${{ hashFiles('rust/firmware/receiver/vendor/esp-idf-sys/Cargo.toml') }}
+          restore-keys: |
+            esp-idf-${{ runner.os }}-${{ env.ESP_IDF_VERSION }}-
+      - name: Install espflash
+        run: |
+          curl -fsSL --retry 3 "https://github.com/esp-rs/espflash/releases/download/v4.7.0/espflash-x86_64-unknown-linux-gnu.zip" -o espflash.zip
+          unzip -o espflash.zip
+          sudo install -m 0755 espflash /usr/local/bin/espflash
+      - name: Build
+        working-directory: rust/firmware/${{ matrix.project }}
+        run: cargo build --release
+      - name: Package app image
+        run: |
+          elf="rust/firmware/${{ matrix.project }}/target/xtensa-esp32s3-espidf/release/hidrouter-${{ matrix.project }}"
+          mkdir -p dist
+          espflash save-image --chip esp32s3 "$elf" "dist/hidrouter-${{ matrix.project }}-app.bin"
+      - name: Upload images
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-rust-${{ matrix.project }}
+          path: dist/*
+          retention-days: 14
+
+  firmware:
+    name: C reference firmware (${{ matrix.project }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [router, receiver, harness]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: PlatformIO cache (toolchains, ESP-IDF)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            firmware/${{ matrix.project }}/managed_components
+          key: pio-${{ runner.os }}-${{ env.PLATFORMIO_VERSION }}-${{ matrix.project }}-${{ hashFiles(format('firmware/{0}/platformio.ini', matrix.project), format('firmware/{0}/main/idf_component.yml', matrix.project), format('firmware/{0}/dependencies.lock', matrix.project)) }}
+          restore-keys: |
+            pio-${{ runner.os }}-${{ env.PLATFORMIO_VERSION }}-${{ matrix.project }}-
+            pio-${{ runner.os }}-${{ env.PLATFORMIO_VERSION }}-
+      - run: pip install "platformio==${PLATFORMIO_VERSION}"
+      - name: Build
+        run: pio run -d firmware/${{ matrix.project }}
+      - name: Upload images
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.project }}
+          path: |
+            firmware/${{ matrix.project }}/.pio/build/${{ matrix.project }}/firmware.bin
+            firmware/${{ matrix.project }}/.pio/build/${{ matrix.project }}/bootloader.bin
+            firmware/${{ matrix.project }}/.pio/build/${{ matrix.project }}/partitions.bin
+          retention-days: 14

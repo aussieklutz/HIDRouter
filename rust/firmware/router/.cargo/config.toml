@@ -1,0 +1,22 @@
+[build]
+target = "xtensa-esp32s3-espidf"
+# On Windows, set CARGO_TARGET_DIR to a short path (e.g. C:\tr) before building:
+# ESP-IDF's native builder rejects long build-output paths. Elsewhere the
+# default target/ directory is fine. CI uses CARGO_TARGET_DIR=target.
+
+[target.'cfg(target_os = "espidf")']
+linker = "ldproxy"
+runner = "espflash flash --monitor --partition-table partitions.csv"
+
+[target.xtensa-esp32s3-espidf]
+# ESP-IDF v6 defaults to picolibc.
+rustflags = ["--cfg", "espidf_time64", "--cfg", "espidf_picolibc"]
+
+[unstable]
+build-std = ["std", "panic_abort"]
+
+[env]
+MCU = "esp32s3"
+ESP_IDF_VERSION = "v6.0.3"
+ESP_IDF_TOOLS_INSTALL_DIR = "global"
+CARGO_WORKSPACE_DIR = { value = "", relative = true }

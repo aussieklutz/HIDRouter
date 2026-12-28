@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hidrouter-tools"
+version = "3.0.0.dev0"
+description = "Serial tooling and hardware tests for the HID Router"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.9"
+dependencies = ["pyserial>=3.5"]
+
+[project.optional-dependencies]
+test = ["pytest>=8.0"]
+
+[project.scripts]
+hidrouter = "hidrouter.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "tools"}
+packages = ["hidrouter"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/hw"]

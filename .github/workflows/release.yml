@@ -1,0 +1,261 @@
+name: Release
+
+# Run from the Actions tab: builds every firmware and the slot manager with the
+# given version stamped in, and publishes them as a GitHub release (tag vX.Y.Z).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, without the v (e.g. 0.0.2)"
+        required: true
+      prerelease:
+        description: "Mark as a pre-release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  PLATFORMIO_VERSION: "6.1.19"
+  ESP_IDF_VERSION: "v6.0.3"
+
+jobs:
+  check:
+    name: Check version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      major: ${{ steps.v.outputs.major }}
+      minor: ${{ steps.v.outputs.minor }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: v
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ ! "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::version must look like 0.0.2 or 0.0.2-rc.1"; exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::tag v$VERSION already exists"; exit 1
+          fi
+          major="${BASH_REMATCH[1]}"; minor="${BASH_REMATCH[2]}"
+          if (( major > 255 || minor > 255 )); then
+            echo "::error::major and minor must fit in a byte (receivers report them)"; exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "major=$major" >> "$GITHUB_OUTPUT"
+          echo "minor=$minor" >> "$GITHUB_OUTPUT"
+      - name: C reference unit tests
+        run: CXX=g++ bash tests/host/run.sh
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Rust core tests
+        run: cargo test --manifest-path rust/Cargo.toml
+
+  firmware-rust:
+    name: Rust firmware (${{ matrix.project }})
+    needs: check
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: router
+            flash_size: 8mb
+          - project: receiver
+            flash_size: 4mb
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      HIDRTR_FW_VERSION: ${{ needs.check.outputs.version }}
+      HIDRTR_FW_MAJOR: ${{ needs.check.outputs.major }}
+      HIDRTR_FW_MINOR: ${{ needs.check.outputs.minor }}
+      MCU: esp32s3
+      ESP_IDF_TOOLS_INSTALL_DIR: global
+      CARGO_TARGET_DIR: target
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust for Xtensa
+        # Pinned past v1.7.0: only main has the github-token input. On Forgejo
+        # the injected GITHUB_TOKEN is invalid for api.github.com, so set
+        # GH_API_TOKEN to a GitHub PAT; on GitHub it defaults to github.token.
+        uses: esp-rs/xtensa-toolchain@7e0506d8fb6bb8b1e0c7f543d97d4edebaf33d22
+        with:
+          default: true
+          version: "1.100.0.0"
+          buildtargets: esp32s3
+          ldproxy: true
+          github-token: ${{ secrets.GH_API_TOKEN }}
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - name: Cache ESP-IDF tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.espressif
+          key: esp-idf-${{ runner.os }}-${{ env.ESP_IDF_VERSION }}-${{ hashFiles('rust/firmware/receiver/vendor/esp-idf-sys/Cargo.toml') }}
+          restore-keys: |
+            esp-idf-${{ runner.os }}-${{ env.ESP_IDF_VERSION }}-
+      - name: Install espflash
+        run: |
+          curl -fsSL --retry 3 "https://github.com/esp-rs/espflash/releases/download/v4.7.0/espflash-x86_64-unknown-linux-gnu.zip" -o espflash.zip
+          unzip -o espflash.zip
+          sudo install -m 0755 espflash /usr/local/bin/espflash
+      - name: Build
+        working-directory: rust/firmware/${{ matrix.project }}
+        run: cargo build --release
+      - name: Check the version made it in
+        run: |
+          elf="rust/firmware/${{ matrix.project }}/target/xtensa-esp32s3-espidf/release/hidrouter-${{ matrix.project }}"
+          grep -a -q -F -- "$VERSION" "$elf"
+      - name: Package
+        run: |
+          elf="rust/firmware/${{ matrix.project }}/target/xtensa-esp32s3-espidf/release/hidrouter-${{ matrix.project }}"
+          part="rust/firmware/${{ matrix.project }}/partitions.csv"
+          mkdir -p dist
+          # One image for a blank board: write it at 0x0.
+          espflash save-image --merge --chip esp32s3 --flash-size ${{ matrix.flash_size }} \
+            --partition-table "$part" "$elf" \
+            "dist/hidrouter-${{ matrix.project }}-${VERSION}.bin"
+          # The application alone, for updating a board that already has the bootloader.
+          espflash save-image --chip esp32s3 "$elf" \
+            "dist/hidrouter-${{ matrix.project }}-${VERSION}-app.bin"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-firmware-${{ matrix.project }}
+          path: dist/*
+
+  harness:
+    name: Harness (C reference)
+    needs: check
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      HIDRTR_VERSION: ${{ needs.check.outputs.version }}
+      PLATFORMIO_BUILD_FLAGS: >-
+        -DHIDRTR_FW_VERSION=\"${{ needs.check.outputs.version }}\"
+        -DHIDRTR_FW_MAJOR=${{ needs.check.outputs.major }}
+        -DHIDRTR_FW_MINOR=${{ needs.check.outputs.minor }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            firmware/harness/managed_components
+          key: pio-${{ runner.os }}-${{ env.PLATFORMIO_VERSION }}-harness-${{ hashFiles('firmware/harness/platformio.ini') }}
+          restore-keys: |
+            pio-${{ runner.os }}-${{ env.PLATFORMIO_VERSION }}-harness-
+      - run: pip install "platformio==${PLATFORMIO_VERSION}" esptool
+      - name: Build
+        run: pio run -d firmware/harness
+      - name: Package
+        run: |
+          build=firmware/harness/.pio/build/harness
+          mkdir -p dist
+          python -m esptool --chip esp32s3 merge-bin \
+            -o "dist/hidrouter-harness-${VERSION}.bin" \
+            --flash-mode keep --flash-freq keep --flash-size 8MB \
+            0x0 "$build/bootloader.bin" 0x8000 "$build/partitions.bin" 0x10000 "$build/firmware.bin"
+          cp "$build/firmware.bin" "dist/hidrouter-harness-${VERSION}-app.bin"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-firmware-harness
+          path: dist/*
+
+  slot-manager:
+    name: Slot manager (${{ matrix.goos }}/${{ matrix.goarch }})
+    needs: check
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { goos: windows, goarch: amd64, ext: .exe }
+          - { goos: linux, goarch: amd64, ext: "" }
+          - { goos: linux, goarch: arm64, ext: "" }
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/hidrouter-ui/go.mod
+          cache-dependency-path: tools/hidrouter-ui/go.sum
+      - name: Build
+        working-directory: tools/hidrouter-ui
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "hidrouter-ui${{ matrix.ext }}" .
+      - name: Package
+        run: |
+          name="hidrouter-ui-${VERSION}-${{ matrix.goos }}-${{ matrix.goarch }}"
+          mkdir -p "pkg/$name" dist
+          cp "tools/hidrouter-ui/hidrouter-ui${{ matrix.ext }}" tools/hidrouter-ui/README.md LICENSE NOTICE "pkg/$name/"
+          if [ "${{ matrix.goos }}" = windows ]; then
+            (cd pkg && zip -qr "../dist/$name.zip" "$name")
+          else
+            tar -C pkg -czf "dist/$name.tar.gz" "$name"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-ui-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+
+  publish:
+    name: Publish release
+    needs: [check, firmware-rust, harness, slot-manager]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: (cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+      - name: Create the release
+        run: |
+          cat > notes.md <<EOF
+          ## Flashing
+
+          The router and receiver images are the **Rust firmware**. The harness
+          is the optional C reference test board.
+
+          | File | Board | Write at |
+          |---|---|---|
+          | \`hidrouter-router-${VERSION}.bin\` | Freenove ESP32-S3-WROOM (router) | \`0x0\` |
+          | \`hidrouter-receiver-${VERSION}.bin\` | Waveshare ESP32-S3-Zero (receivers) | \`0x0\` |
+          | \`hidrouter-harness-${VERSION}.bin\` | second ESP32-S3 (test harness, optional) | \`0x0\` |
+          | \`*-app.bin\` | the same, application only | \`0x10000\` |
+
+          \`\`\`
+          esptool --chip esp32s3 write-flash 0x0 hidrouter-router-${VERSION}.bin
+          \`\`\`
+
+          Writing the merged image at \`0x0\` erases NVS (bonds and receiver
+          bindings). To keep them, update with the app-only image at
+          \`0x10000\`.
+
+          Update every receiver together with the router: they share one radio protocol.
+          See the README for first-time flashing and the slot manager.
+          EOF
+          flags=()
+          if [ "${{ inputs.prerelease }}" = true ]; then flags+=(--prerelease); fi
+          gh release create "v${VERSION}" dist/* \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "HID Router ${VERSION}" --notes-file notes.md --generate-notes "${flags[@]}"

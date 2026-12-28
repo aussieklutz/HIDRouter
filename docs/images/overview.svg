@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 430" width="960" height="430" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <title>HID Router overview: one keyboard and mouse, six computers</title>
+  <rect x="0" y="0" width="960" height="430" rx="18" fill="#f7f8fa"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#5b6472"/>
+    </marker>
+  </defs>
+
+  <!-- inputs -->
+  <g>
+    <rect x="30" y="110" width="150" height="56" rx="10" fill="#fff" stroke="#c9ced6"/>
+    <text x="105" y="136" text-anchor="middle" font-size="15" fill="#1c1f24" font-weight="600">USB keyboard</text>
+    <text x="105" y="155" text-anchor="middle" font-size="12" fill="#667085">any, incl. NKRO / media keys</text>
+    <rect x="30" y="186" width="150" height="56" rx="10" fill="#fff" stroke="#c9ced6"/>
+    <text x="105" y="212" text-anchor="middle" font-size="15" fill="#1c1f24" font-weight="600">USB mouse</text>
+    <text x="105" y="231" text-anchor="middle" font-size="12" fill="#667085">wired or 2.4 GHz dongle</text>
+    <rect x="30" y="262" width="150" height="40" rx="10" fill="#fff" stroke="#c9ced6" stroke-dasharray="4 3"/>
+    <text x="105" y="287" text-anchor="middle" font-size="13" fill="#667085">USB hub (optional)</text>
+  </g>
+  <path d="M182 176 L262 200" stroke="#5b6472" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <text x="220" y="176" text-anchor="middle" font-size="11" fill="#667085">USB</text>
+
+  <!-- router -->
+  <g>
+    <rect x="265" y="120" width="230" height="150" rx="14" fill="#1f2937"/>
+    <text x="380" y="152" text-anchor="middle" font-size="18" fill="#fff" font-weight="700">HID Router</text>
+    <text x="380" y="174" text-anchor="middle" font-size="12" fill="#cbd5e1">Freenove ESP32-S3-WROOM</text>
+    <g transform="translate(296,196)">
+      <circle cx="0" cy="0" r="9" fill="#e04848"/><circle cx="34" cy="0" r="9" fill="#2fa35a"/>
+      <circle cx="68" cy="0" r="9" fill="#3a78e0"/><circle cx="102" cy="0" r="9" fill="#e5e7eb"/>
+      <circle cx="136" cy="0" r="9" fill="#1fa7b5"/><circle cx="170" cy="0" r="9" fill="#ec8a25"/>
+      <text x="0" y="4" text-anchor="middle" font-size="10" fill="#fff" font-weight="700">1</text>
+      <text x="34" y="4" text-anchor="middle" font-size="10" fill="#fff" font-weight="700">2</text>
+      <text x="68" y="4" text-anchor="middle" font-size="10" fill="#fff" font-weight="700">3</text>
+      <text x="102" y="4" text-anchor="middle" font-size="10" fill="#1f2937" font-weight="700">4</text>
+      <text x="136" y="4" text-anchor="middle" font-size="10" fill="#fff" font-weight="700">5</text>
+      <text x="170" y="4" text-anchor="middle" font-size="10" fill="#fff" font-weight="700">6</text>
+    </g>
+    <text x="380" y="232" text-anchor="middle" font-size="12" fill="#cbd5e1">six slots, one active</text>
+    <text x="380" y="251" text-anchor="middle" font-size="12" fill="#cbd5e1">Scroll Lock / button switches</text>
+  </g>
+
+  <!-- Bluetooth hosts -->
+  <path d="M497 165 L640 88" stroke="#3a78e0" stroke-width="2.5" fill="none" stroke-dasharray="7 5" marker-end="url(#arrow)"/>
+  <path d="M497 180 L640 160" stroke="#3a78e0" stroke-width="2.5" fill="none" stroke-dasharray="7 5" marker-end="url(#arrow)"/>
+  <text x="512" y="138" font-size="12" fill="#3a78e0" font-weight="600">Bluetooth LE HID</text>
+  <rect x="645" y="62" width="285" height="50" rx="10" fill="#fff" stroke="#c9ced6"/>
+  <circle cx="667" cy="87" r="8" fill="#3a78e0"/>
+  <text x="684" y="84" font-size="14" fill="#1c1f24" font-weight="600">Phone, tablet, laptop…</text>
+  <text x="684" y="101" font-size="12" fill="#667085">pairs with HIDRTR_BLUE_3 like any keyboard</text>
+  <rect x="645" y="134" width="285" height="50" rx="10" fill="#fff" stroke="#c9ced6"/>
+  <circle cx="667" cy="159" r="8" fill="#1fa7b5"/>
+  <text x="684" y="156" font-size="14" fill="#1c1f24" font-weight="600">Another Bluetooth host</text>
+  <text x="684" y="173" font-size="12" fill="#667085">each slot is its own device to the host</text>
+
+  <!-- receivers -->
+  <path d="M497 230 L640 252" stroke="#ec8a25" stroke-width="2.5" fill="none" stroke-dasharray="2 5" marker-end="url(#arrow)"/>
+  <path d="M497 245 L640 326" stroke="#ec8a25" stroke-width="2.5" fill="none" stroke-dasharray="2 5" marker-end="url(#arrow)"/>
+  <text x="530" y="298" font-size="12" fill="#c2691a" font-weight="600">ESP-NOW, AES-CCM</text>
+  <rect x="645" y="226" width="285" height="56" rx="10" fill="#fff" stroke="#c9ced6"/>
+  <rect x="660" y="240" width="22" height="28" rx="4" fill="#2b2f36"/><circle cx="671" cy="254" r="5" fill="#e04848"/>
+  <text x="694" y="250" font-size="14" fill="#1c1f24" font-weight="600">Desktop PC + receiver</text>
+  <text x="694" y="268" font-size="12" fill="#667085">S3-Zero in a USB port = wired keyboard</text>
+  <rect x="645" y="300" width="285" height="56" rx="10" fill="#fff" stroke="#c9ced6"/>
+  <rect x="660" y="314" width="22" height="28" rx="4" fill="#2b2f36"/><circle cx="671" cy="328" r="5" fill="#2fa35a"/>
+  <text x="694" y="324" font-size="14" fill="#1c1f24" font-weight="600">Work laptop + receiver</text>
+  <text x="694" y="342" font-size="12" fill="#667085">works in BIOS, boot menus, BitLocker PIN</text>
+
+  <text x="30" y="395" font-size="13" fill="#667085">Each slot serves one computer, over Bluetooth or through a USB receiver. Switching takes milliseconds for</text>
+  <text x="30" y="413" font-size="13" fill="#667085">receivers and about a second for Bluetooth hosts; held keys are released on the old computer first.</text>
+</svg>

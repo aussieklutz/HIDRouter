@@ -1,0 +1,6 @@
+# The host test build uses the default target. The firmware crates under
+# `firmware/` are their own workspaces and select the ESP32-S3 target there
+# (see rust/PORTING.md). This runner only applies if you target the Xtensa
+# triple from this workspace explicitly.
+[target.xtensa-esp32s3-espidf]
+runner = "espflash flash --monitor"
