@@ -116,6 +116,11 @@ func (d *demoTransport) handle(command string) (any, error) {
 		return nil, fmt.Errorf("empty command")
 	}
 	switch args[0] {
+	case "events":
+		return map[string]any{"next": d.seq + 1, "events": []any{}}, nil
+	case "telemetry":
+		return map[string]any{"up_ms": time.Since(d.start).Milliseconds(), "fw": "demo", "slot": d.active,
+			"hub": map[string]any{"stalls": 0, "new_stalls": []any{}}}, nil
 	case "receiver":
 		if len(args) < 4 || args[1] != "power" {
 			return nil, fmt.Errorf("receiver power N low|default|high")

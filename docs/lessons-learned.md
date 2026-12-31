@@ -254,3 +254,36 @@ the Rust versions are exercised by the host tests.
 - The C `bootloader` console command sets an RTC force-download flag that
   survives a reset, so a receiver flashed after `bootloader` needs a power
   cycle before it runs the new image.
+
+## 15. An unanswered frame blocks the radio for 50 ms
+
+**Symptom.** On a receiver slot the mouse hitched about once a second, then
+caught up in one jump. One other receiver was unplugged.
+
+**Cause.** The router kept calling the unplugged receiver: 4415 frames in
+21.6 minutes, none answered, 1126 of them still unfinished after 50 ms. That is
+0.87 a second, and the active receiver's frames waited behind each one.
+
+**Fix.** While the active slot is in use, neither offline nor dozing receivers
+are called. (One try per 8 s for dozing ones still showed: 40-60 ms every 8 s,
+in the `stalls` log.) A receiver announces itself every second, so
+nothing is lost by waiting to hear it.
+
+**Found on the way.**
+
+- A receiver unplugged while dozing kept its last status, "dozing", so the
+  router retried it every 9 ms for good. A last status is only worth something
+  while the peer is still being heard.
+- The Rust router ran its loop on the app_main task: priority 1, on core 0 with
+  Bluetooth and Wi-Fi. The C firmware used priority 10 on core 1. It now starts
+  a plain FreeRTOS task there, which avoids the `std::thread::spawn` assert.
+- The radio reports results in order but not for which frame. After a frame was
+  written off (50 ms), its late result was taken for the next frame's, and every
+  later one was off by one: frames piled up in the driver and motion could be
+  sent twice. Results are now counted per peer (`late_results`), and a frame is
+  written off only after 250 ms.
+- A held-back heartbeat left its deadline at "now", so the loop spun without
+  sleeping. Harmless at priority 1, not at 10.
+
+**Tool.** `stalls` on the router console records each slow delivery and what
+was going on, so the next hitch does not have to be guessed at.

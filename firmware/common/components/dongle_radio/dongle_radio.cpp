@@ -129,6 +129,19 @@ esp_err_t remove_peer(const uint8_t mac[6]) {
     return esp_now_del_peer(mac);
 }
 
+esp_err_t set_peer_rate(const uint8_t mac[6], uint8_t mbps) {
+    if (!g_started) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_now_rate_config_t config = {};
+    config.phymode = mbps == 1 ? WIFI_PHY_MODE_11B : WIFI_PHY_MODE_11G;
+    config.rate = mbps == 24   ? WIFI_PHY_RATE_24M
+                  : mbps == 12 ? WIFI_PHY_RATE_12M
+                  : mbps == 6  ? WIFI_PHY_RATE_6M
+                               : WIFI_PHY_RATE_1M_L;
+    return esp_now_set_peer_rate_config(mac, &config);
+}
+
 esp_err_t set_power_save(bool on, uint16_t interval_ms, uint16_t window_ms) {
     if (!started()) {
         return ESP_ERR_INVALID_STATE;

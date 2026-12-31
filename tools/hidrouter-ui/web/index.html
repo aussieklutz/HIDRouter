@@ -14,6 +14,7 @@
     :root { --bg: #14161a; --card: #1d2026; --text: #e7e9ee; --muted: #9aa3b2; --line: #2c313a; --accent: #6b9cf0; --danger: #e06666; --ok: #4cc27d; --warn: #e0b04f; --shadow: none; }
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
   header { display: flex; align-items: center; gap: 12px; padding: 16px 24px; border-bottom: 1px solid var(--line); background: var(--card); flex-wrap: wrap; }
   header h1 { font-size: 17px; margin: 0; font-weight: 650; }
@@ -68,6 +69,9 @@
   .settings label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
   select { font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
   select:focus, input[type=checkbox]:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .row { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; align-items: center; }
+  .row input[type=text] { flex: 1 1 220px; font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+  .panel .where { margin: 12px 0 0; font-size: 12.5px; overflow-wrap: anywhere; }
   @media (max-width: 520px) { header { padding: 12px 16px; } .grid { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -95,6 +99,23 @@
         <option value="pause">Pause only</option>
       </select></label>
       <label class="check"><input type="checkbox" data-key="hotkey_digits"> Hotkey + 1–6 jumps to that slot</label>
+    </div>
+  </section>
+  <section id="log" class="panel" hidden>
+    <h2>Diagnostics log</h2>
+    <p>Keeps the router's health on this computer: delays, lost frames, USB errors, and stuck or doubled keys. It never records what you type, not even which key was stuck. Nothing leaves this computer.</p>
+    <div class="settings">
+      <label class="check"><input type="checkbox" id="log-on"> Keep a log</label>
+      <label class="check" id="autostart-row" hidden><input type="checkbox" id="log-autostart"> Start with Windows, in the background</label>
+    </div>
+    <div class="row" id="log-mark-row">
+      <input type="text" id="log-note" maxlength="500" placeholder="What happened? (optional)" aria-label="What happened?">
+      <button class="primary" id="log-mark">Something just went wrong</button>
+    </div>
+    <p class="where" id="log-where"></p>
+    <div class="row">
+      <button id="log-open">Open log folder</button>
+      <button id="release" title="Lets another program, such as a firmware update, use the router's port">Release port for 3 min</button>
     </div>
   </section>
 </main>
@@ -385,6 +406,43 @@ document.addEventListener("drop", (e) => {
   if (to !== from) run(`swap ${from} ${to}`, `Swapped slots ${from} and ${to}`);
 });
 
+async function refreshLog() {
+  let s;
+  try { s = await api("/api/log"); } catch { return; }
+  $("log").hidden = false;
+  $("log-on").checked = s.enabled;
+  $("log-mark-row").hidden = !s.enabled;
+  $("autostart-row").hidden = s.autostart === undefined;
+  $("log-autostart").checked = !!s.autostart;
+  const size = s.bytes >= 1048576 ? `${(s.bytes / 1048576).toFixed(1)} MB` : `${Math.ceil(s.bytes / 1024)} KB`;
+  let text = `${s.dir} (${size}; written once a minute, kept for 14 days)`;
+  if (s.error) text = `Not recording: ${s.error}`;
+  else if (s.enabled && !s.supported) text += ". This router's firmware is too old for counters; only its events are kept.";
+  else if (s.enabled && link.transport === "ble") text += ". Over Bluetooth only events are kept; plug the router in over USB for counters.";
+  $("log-where").textContent = text;
+}
+
+async function logAction(path, body, done) {
+  try {
+    await api(path, body);
+    if (done) toast(done);
+  } catch (e) {
+    toast(e.message);
+  }
+  refreshLog();
+}
+
+$("log-on").addEventListener("change", (e) => logAction("/api/log/set", {log: e.target.checked ? "on" : "off"}));
+$("log-autostart").addEventListener("change", (e) => logAction("/api/log/set", {autostart: e.target.checked}));
+$("log-open").addEventListener("click", () => logAction("/api/log/open", {}));
+$("release").addEventListener("click", () => logAction("/api/release", {}, "Port released; Reconnect takes it back"));
+$("log-mark").addEventListener("click", async () => {
+  $("log-mark").disabled = true;
+  await logAction("/api/log/mark", {note: $("log-note").value.trim()}, "Saved to the log");
+  $("log-note").value = "";
+  $("log-mark").disabled = false;
+});
+
 $("reconnect").addEventListener("click", () => api("/api/reconnect").catch((e) => toast(e.message)));
 
 function listen() {
@@ -395,6 +453,7 @@ function listen() {
       const was = link.connected;
       link = ev.status;
       if (link.connected && !was) { config = null; refresh(); } else render();
+      refreshLog();
       return;
     }
     if (ev.evt === "passkey_typing") passkeyDigits = ev.digits;

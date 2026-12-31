@@ -8,6 +8,8 @@
 #include "router.hpp"
 #include "router_core/dongle_link.hpp"
 #include "router_core/input_pipeline.hpp"
+#include "router_core/rate_control.hpp"
+#include "router_core/stall_recorder.hpp"
 #include "slot_store.hpp"
 
 // Slots served by USB receivers over ESP-NOW. Owned by the router task; not
@@ -49,7 +51,11 @@ public:
         uint8_t leds = 0;
     };
     RxResult on_radio_rx(const RadioData& data, uint32_t now_ms);
-    void on_radio_sent(const RadioData& data, uint32_t now_ms);
+    // t_us: when the radio reported it.
+    void on_radio_sent(const RadioData& data, uint32_t now_ms, uint32_t t_us);
+    // Input went to the active slot, whichever kind it is: heartbeats to dozing
+    // receivers give way for a while (Bluetooth shares the radio too).
+    void note_activity(uint32_t now_ms);
 
     // Sends whatever is due.
     void pump(uint32_t now_ms);
@@ -60,6 +66,14 @@ public:
     uint32_t take_presence_changes(uint32_t now_ms);
 
     void write(JsonWriter& w, uint32_t now_ms) const;
+    // Fixes the rate to the active receiver (1, 6, 12 or 24 Mbit/s), or 0 to
+    // choose it by itself, for comparing. Until the next boot.
+    void force_rate(uint8_t mbps) { forced_mbps_ = mbps; }
+    void write_stalls(JsonWriter& w, uint32_t now_ms) const;
+    // Compact counters for a long-running log, with the stalls after the first
+    // `since` (the newest few).
+    void write_telemetry(JsonWriter& w, uint32_t now_ms, uint32_t since) const;
+    void reset_stalls() { stalls_.reset(); }
     void reset_stats();
 
 private:
@@ -69,6 +83,8 @@ private:
         dongle_radio::Cipher cipher;
         dongle::ReplayGuard replay;
         dongle::DongleSender sender;
+        dongle::RateControl rate;
+        uint8_t applied_mbps = 1;
         bool online_reported = false;
         int8_t rssi = 0;
         uint32_t rx_frames = 0;
@@ -76,8 +92,6 @@ private:
         uint32_t replays = 0;
         uint32_t stale = 0;  // authenticated, but not echoing our epoch
         uint32_t queue_full = 0;
-        uint32_t last_acked_ms = 0;
-        uint32_t deferred = 0;  // heartbeats held back for the active receiver
         uint32_t sent_at_us = 0;
         uint32_t ack_max_us = 0;
         uint64_t ack_sum_us = 0;
@@ -87,7 +101,10 @@ private:
     Link links_[kSlotCount];
     dongle_radio::FrameCounter counter_;
     int selected_ = -1;
-    uint32_t active_frame_ms_ = 0;  // last frame sent to the selected receiver
+    bool activity_any_ = false;
+    uint32_t activity_ms_ = 0;  // last input for the active slot
+    dongle::StallRecorder stalls_;
+    uint8_t forced_mbps_ = 0;
     uint32_t unknown_frames_ = 0;
     // ingress -> radio for input changes on the selected receiver
     uint32_t input_since_us_ = 0;

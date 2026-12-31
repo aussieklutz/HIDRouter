@@ -21,6 +21,7 @@ type Manager struct {
 	status    LinkStatus
 	listeners map[chan json.RawMessage]struct{}
 	kick      chan struct{}
+	released  time.Time // leave the link alone until then
 }
 
 type LinkStatus struct {
@@ -49,9 +50,28 @@ func (m *Manager) Status() LinkStatus {
 	return m.status
 }
 
+// Release lets go of the router for a while, so another program (flashing) can
+// use its serial port. Reconnect ends it early.
+func (m *Manager) Release(d time.Duration) {
+	m.mu.Lock()
+	m.released = time.Now().Add(d)
+	c := m.client
+	m.mu.Unlock()
+	if c != nil {
+		c.Close()
+	}
+}
+
+func (m *Manager) releasedFor() time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return time.Until(m.released)
+}
+
 // Reconnect drops the current link and searches again.
 func (m *Manager) Reconnect() {
 	m.mu.Lock()
+	m.released = time.Time{}
 	c := m.client
 	m.mu.Unlock()
 	if c != nil {
@@ -135,6 +155,14 @@ func (m *Manager) connect() (*Client, string, error) {
 
 func (m *Manager) run() {
 	for {
+		if wait := m.releasedFor(); wait > 0 {
+			m.setStatus(LinkStatus{Error: "released for another program; Reconnect takes it back"})
+			select {
+			case <-time.After(wait):
+			case <-m.kick:
+			}
+			continue
+		}
 		c, kind, err := m.connect()
 		if err != nil {
 			m.setStatus(LinkStatus{Error: err.Error()})
@@ -148,7 +176,11 @@ func (m *Manager) run() {
 		fw, _ := hello["fw"].(string)
 		m.mu.Lock()
 		m.client = c
+		release := time.Until(m.released) > 0 // asked for while connecting
 		m.mu.Unlock()
+		if release {
+			c.Close()
+		}
 		m.setStatus(LinkStatus{Connected: true, Transport: kind, Detail: c.Describe(), Firmware: fw})
 		log.Printf("connected: %s", c.Describe())
 

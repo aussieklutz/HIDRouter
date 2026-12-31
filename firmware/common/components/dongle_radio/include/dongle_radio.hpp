@@ -26,6 +26,8 @@ esp_err_t set_channel(uint8_t channel);
 
 esp_err_t add_peer(const uint8_t mac[6]);
 esp_err_t remove_peer(const uint8_t mac[6]);
+// Rate of frames to a peer: 1 (the default), 6, 12 or 24 Mbit/s.
+esp_err_t set_peer_rate(const uint8_t mac[6], uint8_t mbps);
 // Connectionless modem sleep: the radio sleeps and wakes every interval_ms
 // for window_ms (plus after each transmit). Off: listening all the time.
 esp_err_t set_power_save(bool on, uint16_t interval_ms, uint16_t window_ms);

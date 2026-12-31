@@ -43,7 +43,7 @@ modules, reused through `hidrouter_router_hal`. The receiver is a Rust app over
 - **Rust core** (`rust/crates/hidrouter-core`) is `no_std` + `alloc` and has no
   ESP-IDF headers: descriptor parser, input pipeline, report scheduler, link
   controller,   the BLE report map, and the receiver link (framing, replay
-  rules, `DongleSender`, `ReceiverCore`). `cargo test` runs the 118 host cases.
+  rules, `DongleSender`, `ReceiverCore`). `cargo test` runs the 125 host cases.
   The C++ `router_core` under `firmware/router/components` is the reference
   implementation. On the router, the USB-host descriptor parser, the BLE
   report encoding and the `ReceiverHub` link policy still run the C++

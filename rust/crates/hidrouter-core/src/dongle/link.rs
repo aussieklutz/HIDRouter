@@ -97,7 +97,8 @@ pub struct SenderTiming {
     pub held_refresh_ms: u32,
     /// Heartbeat when nothing is held.
     pub idle_refresh_ms: u32,
-    /// No send callback: treat the frame as lost.
+    /// No send callback: treat the frame as lost. The radio can be busy for
+    /// 50 ms; giving up sooner would send motion twice.
     pub ack_timeout_ms: u32,
     /// First retry after a lost frame, doubling.
     pub retry_ms: u32,
@@ -106,8 +107,10 @@ pub struct SenderTiming {
     pub doze_retry_ms: u32,
     /// Heartbeat to a dozing, unselected receiver (it allows 10 s).
     pub doze_refresh_ms: u32,
-    /// No authenticated status from the receiver.
+    /// Nothing authenticated from the receiver.
     pub offline_after_ms: u32,
+    /// Retry spacing to an offline, unselected receiver.
+    pub offline_probe_ms: u32,
     /// Consecutive losses before stale motion is dropped.
     pub drop_motion_after: u8,
 }
@@ -117,12 +120,13 @@ impl Default for SenderTiming {
         Self {
             held_refresh_ms: 20,
             idle_refresh_ms: 1000,
-            ack_timeout_ms: 50,
+            ack_timeout_ms: 250,
             retry_ms: 4,
             max_retry_ms: 250,
             doze_retry_ms: 9,
             doze_refresh_ms: 4000,
             offline_after_ms: 3000,
+            offline_probe_ms: 5000,
             drop_motion_after: 8,
         }
     }
@@ -144,6 +148,10 @@ pub struct SenderStats {
 /// At most one frame is in flight. Motion arriving meanwhile is folded into the
 /// next frame; held-state changes are queued and sent in order, each until
 /// acknowledged, so a quick tap survives a busy or lossy link.
+///
+/// A receiver that has gone quiet is offline, whatever its last status said:
+/// retries back off, to one every few seconds when it is not selected. It sends
+/// a status every second once it is back, and that ends the back-off.
 #[derive(Clone, Debug)]
 pub struct DongleSender {
     timing: SenderTiming,
@@ -175,6 +183,9 @@ pub struct DongleSender {
     has_status: bool,
     status: StatusMessage,
     last_status_ms: u32,
+    heard_any: bool,
+    last_heard_ms: u32,
+    background: bool,
     stats: SenderStats,
 }
 
@@ -208,6 +219,9 @@ impl Default for DongleSender {
             has_status: false,
             status: StatusMessage::default(),
             last_status_ms: 0,
+            heard_any: false,
+            last_heard_ms: 0,
+            background: false,
             stats: SenderStats::default(),
         }
     }
@@ -231,6 +245,8 @@ impl DongleSender {
             return;
         }
         self.selected = selected;
+        self.retry_wait = false; // an offline receiver may be backing off for seconds
+        self.consecutive_losses = 0;
         self.release_all();
     }
 
@@ -342,6 +358,9 @@ impl DongleSender {
         if self.retry_wait && !reached(now_ms, self.retry_at_ms) {
             return None;
         }
+        if self.held_back(now_ms) {
+            return None;
+        }
         let refresh = if self.held() {
             self.timing.held_refresh_ms
         } else if !self.selected && self.peer_dozing() {
@@ -413,8 +432,7 @@ impl DongleSender {
         self.in_flight = false;
         self.stats.lost += 1;
         self.important = self.important || self.in_flight_important;
-        let dozing = self.has_status && self.status.dozing;
-        if dozing {
+        if self.peer_dozing() && self.heard(now_ms) {
             // Asleep between wake windows, not out of range: keep everything and
             // try again before its window closes.
             self.dx = clamp_add(self.dx, self.in_flight_msg.dx as i32);
@@ -439,21 +457,57 @@ impl DongleSender {
             self.pan = clamp_add(self.pan, self.in_flight_msg.pan as i32);
         }
         self.dirty = true;
-        let shift = (self.consecutive_losses.saturating_sub(1)).min(8) as u32;
+        let shift = (self.consecutive_losses.saturating_sub(1)).min(12) as u32;
+        let longest = if !self.selected && !self.heard(now_ms) {
+            self.timing.offline_probe_ms
+        } else {
+            self.timing.max_retry_ms
+        };
         let backoff = self
             .timing
             .retry_ms
             .checked_shl(shift)
             .unwrap_or(u32::MAX)
-            .min(self.timing.max_retry_ms);
+            .min(longest);
         self.retry_at_ms = now_ms.wrapping_add(backoff);
         self.retry_wait = true;
+    }
+
+    fn heard(&self, now_ms: u32) -> bool {
+        self.heard_any
+            && !reached(now_ms, self.last_heard_ms.wrapping_add(self.timing.offline_after_ms))
+    }
+
+    /// Any authenticated frame arrived, even one whose status is not usable yet.
+    pub fn note_heard(&mut self, now_ms: u32) {
+        if !self.heard(now_ms) {
+            // It is back: stop backing off.
+            self.retry_wait = false;
+            self.consecutive_losses = 0;
+        }
+        self.heard_any = true;
+        self.last_heard_ms = now_ms;
+    }
+
+    /// Another slot is in active use. A frame nobody answers can keep the radio
+    /// busy for 60 ms, so meanwhile a receiver that is offline is not called at
+    /// all, nor a dozing one with a mere heartbeat. Both announce themselves.
+    /// Other content for a receiver we hear does not wait.
+    pub fn set_background(&mut self, background: bool) {
+        self.background = background;
+    }
+
+    fn held_back(&self, now_ms: u32) -> bool {
+        self.background
+            && !self.selected
+            && (!self.heard(now_ms) || (self.peer_dozing() && !self.urgent()))
     }
 
     pub fn on_status(&mut self, status: StatusMessage, now_ms: u32) {
         self.status = status;
         self.has_status = true;
         self.last_status_ms = now_ms;
+        self.note_heard(now_ms);
         self.stats.statuses += 1;
     }
 
@@ -515,8 +569,11 @@ impl DongleSender {
                 self.in_flight_since_ms.wrapping_add(self.timing.ack_timeout_ms),
             );
         }
-        if self.retry_wait {
+        if self.retry_wait && !reached(now_ms, self.retry_at_ms) {
             return until(now_ms, self.retry_at_ms);
+        }
+        if self.held_back(now_ms) {
+            return self.timing.offline_after_ms; // until it is heard, or the active slot goes quiet
         }
         if self.dirty || !self.queue.empty() || self.motion_pending() || !self.sent_any {
             return 0;

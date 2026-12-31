@@ -9,7 +9,7 @@ firmware under `firmware/` is untouched and remains the reference.
 
 | Layer | State |
 |---|---|
-| Portable core (protocol, link policy, scheduling, HID decoding, slot policy) | **Ported and tested** — 118 host tests, same set as `tests/host` |
+| Portable core (protocol, link policy, scheduling, HID decoding, slot policy) | **Ported and tested** — 125 host tests, same set as `tests/host` (the stall recorder is C++ only, the key watch Rust only) |
 | Receiver firmware | **Rust app + C driver shim** (TinyUSB HID/CDC, ESP-NOW/AES-CCM, WS2812). Builds (1.23 MB) and runs on hardware: green (slot 1) and purple (slot 2) verified online; orange (slot 6) was flashed earlier and is currently unplugged. |
 | Router firmware | **Rust orchestrator + C driver shim** (USB host HID, NimBLE HID, slot store, WS2812 indicator, UART console, receiver hub). Builds (1.58 MB) and runs on hardware; `hello`/`state`/`stats`/`receivers` verified, BLE + USB HID + ESP-NOW working, and all NVS bonds/labels/receiver bindings survived the flash. |
 
@@ -51,6 +51,8 @@ cargo build          # or: cd rust/firmware/router
 Both crates select the `esp` toolchain and ESP-IDF v6.0.3. On Windows, set
 `CARGO_TARGET_DIR` to a short path (`C:\t`/`C:\tr`) because ESP-IDF's native
 builder rejects long build paths; elsewhere the default `target/` is fine.
+Cargo does not notice changes to the C/C++ under `firmware/`; after one, run
+`cargo clean -p esp-idf-sys --release` first (`--release` as for the build).
 Flash with the matching partition table:
 
 ```

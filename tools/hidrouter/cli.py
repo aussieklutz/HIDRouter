@@ -15,9 +15,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 from . import artifacts, discover, flows
@@ -104,7 +106,37 @@ def _receiver_download_port(port: str) -> str:
     raise RuntimeError("the receiver did not come back in download mode; hold BOOT, tap RESET and pass --port")
 
 
+def _slot_manager(action: str) -> bool:
+    """Ask a running hidrouter-ui to `release` the router's port or `reconnect`."""
+    if sys.platform == "win32":
+        config = Path(os.environ.get("APPDATA", ""))
+    elif sys.platform == "darwin":
+        config = Path.home() / "Library" / "Application Support"
+    else:
+        config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    try:
+        url = json.loads((config / "hidrouter-ui" / "instance.json").read_text())["url"]
+        base, token = url.split("/#t=")
+        request = urllib.request.Request(f"{base}/api/{action}", data=b"", headers={"X-Token": token})
+        with urllib.request.urlopen(request, timeout=3) as response:
+            return response.status == 200
+    except (OSError, ValueError, KeyError):
+        return False  # not running, or an older version
+
+
 def cmd_flash(args) -> int:
+    released = args.role == "router" and _slot_manager("release")
+    if released:
+        print("the slot manager released the router's port")
+        time.sleep(1)
+    try:
+        return _flash(args)
+    finally:
+        if released:
+            _slot_manager("reconnect")
+
+
+def _flash(args) -> int:
     port = args.port or discover.find(args.role)
     if args.role == "receiver":
         port = _receiver_download_port(port)

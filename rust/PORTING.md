@@ -6,7 +6,7 @@ core are on hardware; the C/C++ tree under `firmware/` is the reference.
 ## What moved to Rust
 
 `rust/crates/hidrouter-core` is a byte-for-byte port of the firmware's decision
-logic and runs the same 118 host tests as `tests/host`. `no_std` + `alloc`, no
+logic and runs the same 125 host tests as `tests/host`. `no_std` + `alloc`, no
 external crates.
 
 | C/C++ reference | Rust | Notes |

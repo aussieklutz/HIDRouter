@@ -78,7 +78,11 @@ Slot numbers are 1–6 everywhere.
 | `label N [TEXT]` | set slot N's label (UTF-8, up to 32 bytes; empty clears). Labels are never advertised |
 | `swap A B` | exchange slots A and B: identity, bond, receiver binding and label move together, so hosts follow their bond to the new number. The active slot follows its device, and a live connection is kept. Refused while pairing or binding a receiver |
 | `passkey DIGITS` | submit a passkey while one is requested |
-| `receivers` | radio state, router MAC, input→radio latency, and per bound receiver: online, dozing, temperature (`temp_c`), transmit power in use (`tx_dbm`), RSSI, USB state, LEDs, frames, losses, heartbeats deferred, auth failures, replays, stale echoes, delivery time |
+| `receivers` | radio state, router MAC, input→radio latency, and per bound receiver: online, dozing, temperature (`temp_c`), transmit power in use (`tx_dbm`), RSSI, USB state, LEDs, frames, losses, auth failures, replays, stale echoes, delivery time |
+| `stalls [reset]` | deliveries to the active receiver that took over 30 ms, with their causes; see [receivers.md](receivers.md#router-integration) |
+| `telemetry [since]` | compact counters for a long-running log, with the newest stalls after the first `since`; what the slot manager's diagnostics log samples |
+| `rate auto\|1\|6\|12\|24` | radio rate to the active receiver in Mbit/s, until the next boot; `auto` (default) picks it |
+| `bench` | times encrypting a frame, back to back (stops input for about 0.1 s) |
 | `receiver issue N MAC` | bind slot N (must be empty) to the receiver with that MAC; returns `{bind: HEX}` for the receiver's `bind` command. Wired benches only: the blob contains the key |
 | `inject key USAGE [MODS]` | tap a key (press + release) through the input pipeline |
 | `inject keys MODS [K1..K6]` | set held keys (`inject keys 0` releases) |
@@ -109,12 +113,20 @@ with a real keyboard's state.
 `releasing`, `slot_selected`, `slot_cleared`, `control` (`action`: `next`, `select`,
 `previous`, `pair`, `clear`; `target`/`slot`), `hotkeys` (`enabled`; `seconds` when a
 bypass starts), `slot_color`, `button`,
-`usb_attached`, `usb_detached`, `slot_labelled`, `slots_swapped` (`a`, `b`,
+`usb_attached`, `usb_detached`, `usb_error`, `slot_labelled`, `slots_swapped` (`a`, `b`,
 `active_slot`), `receiver_attached` (with `result`:
 `binding`, `already_bound`, `refused`, `busy`, `unreadable`,
 `radio_unavailable`, `bind_not_started`), `receiver_bound`,
 `receiver_bind_failed`, `receiver_online`, `receiver_offline`. `led_output`
 carries `via: "receiver"` when the LEDs came from a receiver's computer.
+
+Keyboard trouble is reported without naming the key, so it can be logged:
+`key_repeat` (`source`, `gap_ms`: the same key was pressed again within 40 ms of
+its release, faster than a finger), `key_long_hold` and `key_long_hold_end`
+(`source`, `ms`: held for 30 s, by a game or because it is stuck), and
+`key_held_at_unplug` (`source`, `keys`, `ms`, `quiet_ms`: a keyboard was
+unplugged with keys down). `usb_error` (`source`) means the USB driver gave up on
+an interface: it stays silent, holding what it held, until replugged.
 
 ## Harness commands
 

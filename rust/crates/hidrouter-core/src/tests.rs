@@ -2,6 +2,7 @@
 
 use alloc::vec::Vec;
 
+use crate::key_watch::{KeyEvent, KeyWatch};
 use crate::ble_report_map as ble;
 use crate::dongle::*;
 use crate::hid::{page, usage, DecodedInput, KeyboardState, MouseSample};
@@ -319,10 +320,10 @@ fn sender_missing_callback_times_out() {
     let mut s = DongleSender::default();
     s.set_selected(true);
     assert!(s.poll(0).is_some());
-    assert!(s.poll(49).is_none());
-    assert!(s.poll(50).is_none()); // written off, then backoff
+    assert!(s.poll(249).is_none());
+    assert!(s.poll(250).is_none()); // written off, then backoff
     assert_eq!(s.stats().ack_timeouts, 1);
-    assert!(s.poll(54).is_some());
+    assert!(s.poll(254).is_some());
 }
 
 #[test]
@@ -987,6 +988,81 @@ fn sender_heartbeats_a_dozing_unselected_receiver_every_4s() {
 }
 
 #[test]
+fn sender_stops_hammering_a_receiver_that_vanished_while_dozing() {
+    let mut s = DongleSender::default();
+    pump(&mut s, 0, true);
+    let mut st = StatusMessage::default();
+    st.dozing = true;
+    s.on_status(st, 0); // then it is unplugged
+    let mut late = 0;
+    for t in 1..60000 {
+        if s.poll(t).is_some() {
+            s.on_send_result(false, t);
+            if t >= 30000 {
+                late += 1;
+            }
+        }
+    }
+    assert!((1..=7).contains(&late)); // one every 5 s, not one every 9 ms
+    assert!(s.next_deadline_ms(60000) > 0);
+    s.note_heard(60000); // back: its first frame ends the back-off
+    assert!(s.poll(60000).is_some());
+}
+
+#[test]
+fn sender_selecting_an_offline_receiver_tries_at_once() {
+    let mut s = DongleSender::default();
+    for t in 0..30000 {
+        if s.poll(t).is_some() {
+            s.on_send_result(false, t);
+        }
+    }
+    s.set_selected(true);
+    assert!(s.poll(30000).unwrap().selected);
+    s.on_send_result(false, 30000);
+    assert!(s.poll(30004).is_some());
+}
+
+#[test]
+fn sender_in_background_leaves_a_dozing_receiver_alone() {
+    let mut s = DongleSender::default();
+    pump(&mut s, 0, true);
+    let mut st = StatusMessage::default();
+    st.dozing = true;
+    s.set_background(true);
+    let mut tries = 0;
+    for t in 1..30000 {
+        if t % 1000 == 500 {
+            s.on_status(st, t); // it reports every second
+        }
+        if s.poll(t).is_some() {
+            tries += 1;
+        }
+        assert!(s.next_deadline_ms(t) > 0); // never a busy loop
+    }
+    assert_eq!(tries, 0);
+    s.set_identity(3, 3); // real content does not wait
+    assert!(s.poll(30000).is_some());
+}
+
+#[test]
+fn sender_in_background_leaves_an_offline_receiver_alone() {
+    let mut s = DongleSender::default();
+    s.set_background(true);
+    for t in 0..30000 {
+        assert!(s.poll(t).is_none());
+        assert!(s.next_deadline_ms(t) > 0);
+    }
+    s.note_heard(30000); // plugged in
+    assert!(s.poll(30000).is_some());
+    s.on_send_result(true, 30000);
+    // Gone again; probed once the active slot is quiet.
+    assert!(s.poll(40000).is_none());
+    s.set_background(false);
+    assert!(s.poll(40000).is_some());
+}
+
+#[test]
 fn router_sets_receiver_power_and_receiver_reports_it() {
     assert_eq!(STATE_SIZE, 25);
     let mut sender = DongleSender::default();
@@ -1018,6 +1094,46 @@ fn tx_level_names() {
     assert_eq!(parse_tx_level("high"), Some(2));
     assert_eq!(parse_tx_level("max"), None);
     assert_eq!(tx_level_name(0), "low");
+}
+
+// ---- key watch ---------------------------------------------------------------
+
+#[test]
+fn key_watch_reports_a_repeat_too_quick_for_a_finger() {
+    let mut w = KeyWatch::default();
+    let a = kstate(0, 0x04, 0);
+    let none = KeyboardState::default();
+    assert_eq!(w.on_report(2, &a, 1000), None);
+    assert_eq!(w.on_report(2, &none, 1080), None);
+    assert_eq!(w.on_report(2, &a, 1098), Some(KeyEvent::Repeat { gap_ms: 18 }));
+    assert_eq!(w.on_report(2, &none, 1200), None);
+    assert_eq!(w.on_report(2, &a, 1300), None); // a real double tap
+    // Another key, or another keyboard, is not a repeat.
+    assert_eq!(w.on_report(2, &none, 1400), None);
+    assert_eq!(w.on_report(2, &kstate(0, 0x05, 0), 1405), None);
+    assert_eq!(w.on_report(3, &a, 1406), None);
+}
+
+#[test]
+fn key_watch_reports_a_long_hold_once_and_its_end() {
+    let mut w = KeyWatch::default();
+    w.on_report(1, &kstate(0x02, 0, 0), 0); // a modifier counts too
+    assert_eq!(w.tick(29999), None);
+    assert_eq!(w.tick(30000), Some((1, KeyEvent::LongHold { ms: 30000 })));
+    assert_eq!(w.tick(31000), None);
+    let released = w.on_report(1, &KeyboardState::default(), 45000);
+    assert_eq!(released, Some(KeyEvent::LongHoldEnd { ms: 45000 }));
+}
+
+#[test]
+fn key_watch_reports_keys_held_when_the_keyboard_goes() {
+    let mut w = KeyWatch::default();
+    w.on_report(0, &kstate(0, 0x04, 0), 1000);
+    w.on_report(0, &kstate(0, 0x04, 0x05), 2000);
+    let gone = w.on_removed(0, 9000);
+    assert_eq!(gone, Some(KeyEvent::HeldAtUnplug { keys: 2, ms: 8000, quiet_ms: 7000 }));
+    assert_eq!(w.on_removed(0, 9001), None);
+    assert_eq!(w.tick(60000), None);
 }
 
 // ---- input pipeline ----------------------------------------------------------

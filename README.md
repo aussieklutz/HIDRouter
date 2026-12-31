@@ -242,6 +242,10 @@ through the slot this computer is paired with. Only that slot's bonded host
 can use the Bluetooth channel. Switching to another slot ends the
 Bluetooth connection, so the page asks before doing that.
 
+**Diagnostics.** It can keep a small log of the router's health, for problems
+that only show up now and then. It never records what you type
+([details](tools/hidrouter-ui/README.md#diagnostics-log)).
+
 **Running it.** Download `hidrouter-ui` from the [releases](../../releases/latest)
 and run it. Running it again while it's open just opens another tab; only one
 copy ever talks to the router. `hidrouter-ui -demo` shows a simulated router,
@@ -301,7 +305,7 @@ cargo install espflash ldproxy
 
 ```bash
 cd rust
-cargo test                       # 118 core tests, no hardware
+cargo test                       # 125 core tests, no hardware
 
 cd firmware/router
 cargo build --release            # router ELF
@@ -416,7 +420,8 @@ radio protocol.
 | Receiver blinks once a second | It can't hear the router: is the router on, and is the receiver bound to this router? Move it to a front port or an extension |
 | Receiver blinks white | Not bound: plug it into the router while an empty slot is selected |
 | A program needs Scroll Lock or Pause | Hold Scroll Lock for 1 s: hotkeys are off for 30 s |
-| `hidrouter` can't find a board | Close the slot manager (it holds the router's port), or pass `--port` |
+| `hidrouter` can't find a board | Close the slot manager (it holds the router's port) or click **Release port** in it, or pass `--port` |
+| The mouse hitches, or a key sticks or doubles, now and then | Tick **Keep a log** in the slot manager and click **Something just went wrong** when it happens ([details](tools/hidrouter-ui/README.md#diagnostics-log)) |
 
 ---
 

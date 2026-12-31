@@ -2,11 +2,13 @@
 // this file translates their RouterMsg event stream and exposes the driver
 // namespaces through a C API for the Rust orchestrator.
 
+#include "psa/crypto.h"
 #include "hidrouter_router_hal.h"
 
 #include <array>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "ble_hid.hpp"
@@ -189,6 +191,14 @@ extern "C" uint32_t hal_router_queue_drops(void) {
 
 extern "C" void hal_router_reset_queue_drops(void) {
     g_drops.store(0);
+}
+
+// As in the C firmware: Bluetooth and Wi-Fi run on core 0, so input is handled
+// on core 1. Bigger stack than there; the console's JSON buffers live on it.
+extern "C" void hal_router_task_start(void (*task)(void*)) {
+    if (xTaskCreatePinnedToCore(task, "router", 16384, nullptr, 10, nullptr, 1) == pdPASS) {
+        vTaskDelete(nullptr);
+    }
 }
 
 extern "C" uint32_t hal_now_ms(void) {
@@ -615,11 +625,15 @@ extern "C" hal_hub_rx_result_t hal_hub_on_radio_rx(const uint8_t mac[6], int8_t 
     return out;
 }
 
-extern "C" void hal_hub_on_radio_sent(const uint8_t mac[6], bool delivered, uint32_t now_ms) {
+extern "C" void hal_hub_on_radio_sent(const uint8_t mac[6], bool delivered, uint32_t now_ms, uint32_t t_us) {
     router::RadioData data;
     std::memcpy(data.mac, mac, 6);
     data.delivered = delivered;
-    g_hub.on_radio_sent(data, now_ms);
+    g_hub.on_radio_sent(data, now_ms, t_us);
+}
+
+extern "C" void hal_hub_note_activity(uint32_t now_ms) {
+    g_hub.note_activity(now_ms);
 }
 
 extern "C" void hal_hub_pump(uint32_t now_ms) {
@@ -649,4 +663,91 @@ extern "C" int hal_hub_json(char* out, size_t capacity, uint32_t now_ms) {
 
 extern "C" void hal_hub_reset_stats(void) {
     g_hub.reset_stats();
+}
+
+extern "C" int hal_hub_stalls_json(char* out, size_t capacity, uint32_t now_ms) {
+    router::JsonWriter writer(out, capacity);
+    g_hub.write_stalls(writer, now_ms);
+    if (!writer.ok()) {
+        return -1;
+    }
+    return static_cast<int>(writer.size());
+}
+
+extern "C" int hal_hub_telemetry_json(char* out, size_t capacity, uint32_t now_ms, uint32_t since) {
+    router::JsonWriter writer(out, capacity);
+    g_hub.write_telemetry(writer, now_ms, since);
+    if (!writer.ok()) {
+        return -1;
+    }
+    return static_cast<int>(writer.size());
+}
+
+extern "C" void hal_hub_force_rate(uint8_t mbps) {
+    g_hub.force_rate(mbps);
+}
+
+namespace {
+
+template <typename Fn>
+void bench(router::JsonWriter& w, const char* name, Fn fn) {
+    constexpr int kRuns = 20;
+    uint32_t first = 0;
+    uint32_t least = UINT32_MAX;
+    uint32_t sum = 0;
+    for (int i = 0; i < kRuns; ++i) {
+        const uint32_t from = now_us();
+        fn();
+        const uint32_t us = now_us() - from;
+        first = i == 0 ? us : first;
+        least = us < least ? us : least;
+        sum += us;
+    }
+    w.key(name).begin_object().kv("first", first).kv("min", least).kv("mean", sum / kRuns).end_object();
+}
+
+}  // namespace
+
+extern "C" int hal_bench_json(char* out, size_t capacity) {
+    router::JsonWriter w(out, capacity);
+    w.begin_object();
+    const uint8_t key[16] = {1, 2, 3};
+    uint8_t block[16] = {};
+    uint8_t message[25] = {};
+    uint8_t frame[80] = {};
+    size_t length = 0;
+
+    dongle_radio::Cipher cipher;
+    cipher.set_key(key);
+    router::dongle::Header header;
+    header.epoch = 1;
+    bench(w, "seal", [&] {
+        ++header.counter;
+        cipher.seal(header, message, sizeof(message), frame, sizeof(frame));
+    });
+
+    psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+    psa_set_key_type(&attributes, PSA_KEY_TYPE_AES);
+    psa_set_key_bits(&attributes, 128);
+    psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_ENCRYPT);
+    psa_set_key_algorithm(&attributes, PSA_ALG_ECB_NO_PADDING);
+    psa_key_id_t id = 0;
+    psa_import_key(&attributes, key, sizeof(key), &id);
+    bench(w, "psa_block", [&] {
+        psa_cipher_encrypt(id, PSA_ALG_ECB_NO_PADDING, block, sizeof(block), frame, sizeof(frame), &length);
+    });
+    psa_destroy_key(id);
+
+    void* memory = nullptr;
+    bench(w, "malloc_256", [&] {
+        memory = malloc(256);
+        free(memory);
+    });
+    w.kv("cpu_mhz", static_cast<uint32_t>(CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ));
+    w.end_object();
+    return w.ok() ? static_cast<int>(w.size()) : -1;
+}
+
+extern "C" void hal_hub_reset_stalls(void) {
+    g_hub.reset_stalls();
 }

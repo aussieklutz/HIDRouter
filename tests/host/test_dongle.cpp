@@ -5,6 +5,8 @@
 #include "check.hpp"
 #include "router_core/dongle_link.hpp"
 #include "router_core/dongle_protocol.hpp"
+#include "router_core/rate_control.hpp"
+#include "router_core/stall_recorder.hpp"
 #include "router_core/link_controller.hpp"
 #include "router_core/slot_palette.hpp"
 
@@ -283,10 +285,10 @@ TEST(sender_missing_callback_times_out) {
     s.set_selected(true);
     StateMessage m;
     CHECK(s.poll(0, &m));
-    CHECK(!s.poll(49, &m));
-    CHECK(!s.poll(50, &m));  // written off, then backoff
+    CHECK(!s.poll(249, &m));
+    CHECK(!s.poll(250, &m));  // written off, then backoff
     CHECK_EQ(s.stats().ack_timeouts, 1u);
-    CHECK(s.poll(54, &m));
+    CHECK(s.poll(254, &m));
 }
 
 TEST(sender_deselect_releases_everything) {
@@ -942,6 +944,207 @@ TEST(sender_heartbeats_a_dozing_unselected_receiver_every_4s) {
     CHECK(!s.poll(1500, &m));
     CHECK(!s.poll(3900, &m));
     CHECK(s.poll(4000, &m));
+}
+
+TEST(sender_stops_hammering_a_receiver_that_vanished_while_dozing) {
+    DongleSender s;
+    pump(s, 0);
+    StatusMessage st;
+    st.dozing = true;
+    s.on_status(st, 0);  // then it is unplugged
+    StateMessage m;
+    int late = 0;
+    for (uint32_t t = 1; t < 60000; ++t) {
+        if (s.poll(t, &m)) {
+            s.on_send_result(false, t);
+            late += t >= 30000 ? 1 : 0;
+        }
+    }
+    CHECK(late >= 1 && late <= 7);  // one every 5 s, not one every 9 ms
+    CHECK(s.next_deadline_ms(60000) > 0);
+    s.note_heard(60000);  // back: its first frame ends the back-off
+    CHECK(s.poll(60000, &m));
+}
+
+TEST(sender_selecting_an_offline_receiver_tries_at_once) {
+    DongleSender s;
+    StateMessage m;
+    for (uint32_t t = 0; t < 30000; ++t) {
+        if (s.poll(t, &m)) {
+            s.on_send_result(false, t);
+        }
+    }
+    s.set_selected(true);
+    CHECK(s.poll(30000, &m));
+    CHECK(m.selected);
+    s.on_send_result(false, 30000);
+    CHECK(s.poll(30004, &m));
+}
+
+TEST(sender_in_background_leaves_a_dozing_receiver_alone) {
+    DongleSender s;
+    pump(s, 0);
+    StatusMessage st;
+    st.dozing = true;
+    s.set_background(true);
+    StateMessage m;
+    int tries = 0;
+    for (uint32_t t = 1; t < 30000; ++t) {
+        if (t % 1000 == 500) {
+            s.on_status(st, t);  // it reports every second
+        }
+        tries += s.poll(t, &m) ? 1 : 0;
+        CHECK(s.next_deadline_ms(t) > 0);  // never a busy loop
+    }
+    CHECK_EQ(tries, 0);
+    s.set_identity(3, 3);  // real content does not wait
+    CHECK(s.poll(30000, &m));
+}
+
+TEST(sender_in_background_leaves_an_offline_receiver_alone) {
+    DongleSender s;
+    s.set_background(true);
+    StateMessage m;
+    for (uint32_t t = 0; t < 30000; ++t) {
+        CHECK(!s.poll(t, &m));
+        CHECK(s.next_deadline_ms(t) > 0);
+    }
+    s.note_heard(30000);  // plugged in
+    CHECK(s.poll(30000, &m));
+    s.on_send_result(true, 30000);
+    // Gone again; probed once the active slot is quiet.
+    CHECK(!s.poll(40000, &m));
+    s.set_background(false);
+    CHECK(s.poll(40000, &m));
+}
+
+TEST(stall_recorder_blames_what_was_going_on) {
+    StallRecorder r;
+    // 2 ms delivery: not a stall.
+    r.on_input(1000, 1100, true);
+    r.on_active_sent(1200);
+    r.on_active_result(true, 3000, 3050, 3);
+    CHECK_EQ(r.count(), 0u);
+    CHECK_EQ(r.bucket(0), 1u);
+    // Lost once while slot 6 had a frame out; more input arrives meanwhile.
+    r.on_other(5, true);
+    r.on_input(10000, 10100, true);
+    r.on_active_sent(10200);
+    r.on_input(12000, 12100, true);
+    r.on_active_result(false, 39000, 39100, 39);
+    r.on_other(5, false);
+    r.on_active_sent(43000);
+    r.on_active_result(true, 45000, 48000, 48);
+    CHECK_EQ(r.count(), 1u);
+    CHECK_EQ(r.at(0).us, 35000u);  // from the first input, not the retry
+    CHECK_EQ(r.at(0).lost, 1);
+    CHECK_EQ(r.at(0).others, 1 << 5);
+    CHECK_EQ(r.at(0).radio_us, 28800u);
+    CHECK_EQ(r.at(0).loop_us, 3000u);
+    // The next one starts clean.
+    r.on_input(60000, 95000, true);
+    r.on_active_sent(95000);
+    r.on_active_result(true, 96000, 96000, 96);
+    CHECK_EQ(r.count(), 2u);
+    CHECK_EQ(r.at(1).loop_us, 35000u);
+    CHECK_EQ(r.at(1).others, 0);
+    CHECK_EQ(r.gap(1), 1u);  // 12 -> 60 ms between mouse reports
+}
+
+TEST(stall_recorder_survives_a_result_that_never_comes) {
+    StallRecorder r;
+    r.on_input(1000, 1000, true);
+    r.on_active_sent(1000);
+    r.on_input(30000, 30000, true);
+    r.on_active_sent(251000);  // written off after 250 ms and sent again
+    r.on_active_result(true, 253000, 253000, 253);
+    CHECK_EQ(r.count(), 1u);
+    CHECK_EQ(r.at(0).us, 252000u);  // still counted from the first input
+    CHECK_EQ(r.at(0).lost, 1);
+}
+
+TEST(stall_recorder_keeps_the_newest) {
+    StallRecorder r;
+    for (uint32_t i = 0; i < 30; ++i) {
+        r.on_input(i * 100000, i * 100000, false);
+        r.on_active_sent(i * 100000);
+        r.on_active_result(true, i * 100000 + 40000, i * 100000 + 40000, i);
+    }
+    CHECK_EQ(r.count(), 30u);
+    CHECK_EQ(r.size(), StallRecorder::kDepth);
+    CHECK_EQ(r.at(0).at_ms, 6u);
+    CHECK_EQ(r.at(r.size() - 1).at_ms, 29u);
+}
+
+void frames(RateControl& r, uint32_t count, uint32_t us, uint32_t now = 0) {
+    for (uint32_t i = 0; i < count; ++i) {
+        r.on_result(true, us, now);
+    }
+}
+
+TEST(rate_steps_up_while_cool_and_quicker) {
+    RateControl r;
+    frames(r, 1000, 4000);
+    CHECK_EQ(r.mbps(), 1);  // temperature not known yet
+    r.on_temperature(74, 0);
+    frames(r, RateControl::kWindow, 4000);
+    CHECK_EQ(r.mbps(), 6);
+    frames(r, RateControl::kWindow, 2500);
+    CHECK_EQ(r.mbps(), 12);
+    frames(r, RateControl::kWindow, 2000);
+    CHECK_EQ(r.mbps(), 24);
+    frames(r, 5000, 1900);
+    CHECK_EQ(r.mbps(), 24);
+}
+
+TEST(rate_step_that_is_no_quicker_is_undone_and_left_alone) {
+    RateControl r;
+    r.on_temperature(60, 0);
+    frames(r, 1000, 4000);  // steps up, gains nothing, steps back
+    CHECK_EQ(r.mbps(), 1);
+    CHECK_EQ(r.steps_down(), 1u);
+    frames(r, 5000, 4000, 59000);
+    CHECK_EQ(r.steps_up(), 1u);
+    frames(r, 300, 4000, 61000);
+    CHECK_EQ(r.mbps(), 6);
+    frames(r, 300, 4000, 61000);
+    CHECK_EQ(r.mbps(), 1);
+    frames(r, 5000, 4000, 170000);  // the second wait is twice as long
+    CHECK_EQ(r.steps_up(), 2u);
+}
+
+TEST(rate_steps_down_on_losses) {
+    RateControl r;
+    r.on_temperature(60, 0);
+    frames(r, RateControl::kWindow, 4000);
+    CHECK_EQ(r.mbps(), 6);
+    for (uint32_t i = 0; i <= RateControl::kMostLost; ++i) {
+        r.on_result(false, 30000, 0);
+    }
+    CHECK_EQ(r.mbps(), 1);
+    for (int i = 0; i < 100; ++i) {
+        r.on_result(false, 30000, 0);  // nothing below the slowest
+    }
+    CHECK_EQ(r.mbps(), 1);
+}
+
+TEST(rate_follows_the_receivers_temperature) {
+    RateControl r;
+    r.on_temperature(79, 0);
+    frames(r, RateControl::kWindow, 4000);
+    CHECK_EQ(r.mbps(), 6);
+    r.on_temperature(80, 0);  // warm: hold
+    frames(r, 1000, 2000);
+    CHECK_EQ(r.mbps(), 6);
+    r.on_temperature(79, 0);
+    frames(r, RateControl::kWindow, 2000);
+    CHECK_EQ(r.mbps(), 12);
+    r.on_temperature(85, 1000);
+    CHECK_EQ(r.mbps(), 6);
+    r.on_temperature(85, 2000);  // give it time to cool
+    CHECK_EQ(r.mbps(), 6);
+    r.on_temperature(86, 11000);
+    CHECK_EQ(r.mbps(), 1);
 }
 
 TEST(router_sets_receiver_power_and_receiver_reports_it) {

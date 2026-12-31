@@ -362,7 +362,7 @@ void Router::handle(const RouterMsg& msg) {
             handle_radio_rx(msg.radio);
             break;
         case MsgType::kRadioSent:
-            receivers_.on_radio_sent(msg.radio, now_ms());
+            receivers_.on_radio_sent(msg.radio, now_ms(), msg.t_us);
             receivers_.pump(now_ms());
             break;
         case MsgType::kReceiverAttached:
@@ -457,6 +457,7 @@ void Router::apply_output(const PipelineOutput& out, uint32_t t_us) {
     }
 
     if (link_.snapshot(now).active_receiver) {
+        receivers_.note_activity(now);
         receivers_.apply(out, t_us);
         receivers_.pump(now);
         return;

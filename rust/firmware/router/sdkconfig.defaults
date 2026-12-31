@@ -49,5 +49,9 @@ CONFIG_BT_NIMBLE_SVC_GAP_APPEARANCE=0x03C1
 CONFIG_ESP_WIFI_ENABLED=y
 CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y
 
+# Frames are a few AES blocks each, too small for the AES hardware to pay off.
+CONFIG_MBEDTLS_HARDWARE_AES=n
+CONFIG_MBEDTLS_COMPILER_OPTIMIZATION_PERF=y
+
 # Rust std + the router loop need more than the C build's 6 KiB main stack.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384

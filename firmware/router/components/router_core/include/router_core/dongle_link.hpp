@@ -58,12 +58,14 @@ private:
 struct SenderTiming {
     uint32_t held_refresh_ms = 20;     // resend state while anything is held
     uint32_t idle_refresh_ms = 1000;   // heartbeat when nothing is held
-    uint32_t ack_timeout_ms = 50;      // no send callback: treat the frame as lost
+    uint32_t ack_timeout_ms = 250;     // no send callback: treat the frame as lost. The radio can be
+                                       // busy for 50 ms; giving up sooner would send motion twice
     uint32_t retry_ms = 4;             // first retry after a lost frame, doubling
     uint32_t max_retry_ms = 250;
     uint32_t doze_retry_ms = 9;        // retry spacing while the receiver dozes (< its 10 ms wake window)
     uint32_t doze_refresh_ms = 4000;   // heartbeat to a dozing, unselected receiver (it allows 10 s)
-    uint32_t offline_after_ms = 3000;  // no authenticated status from the receiver
+    uint32_t offline_after_ms = 3000;  // nothing authenticated from the receiver
+    uint32_t offline_probe_ms = 5000;  // retry spacing to an offline, unselected receiver
     uint8_t drop_motion_after = 8;     // consecutive losses before stale motion is dropped
 };
 
@@ -93,6 +95,9 @@ struct SenderStats {
 // - A dozing receiver (its status says so) hears only during short wake
 //   windows: lost frames are retried at a fixed short spacing instead of
 //   backing off, and do not count towards dropping motion.
+// - A receiver that has gone quiet is offline, whatever its last status said:
+//   retries back off, to one every few seconds when it is not selected. It
+//   sends a status every second once it is back, and that ends the back-off.
 class DongleSender {
 public:
     explicit DongleSender(SenderTiming timing = SenderTiming{}) : timing_(timing) {}
@@ -121,6 +126,13 @@ public:
     bool poll(uint32_t now_ms, StateMessage* out);
     void on_send_result(bool delivered, uint32_t now_ms);
     void on_status(const StatusMessage& status, uint32_t now_ms);
+    // Any authenticated frame arrived, even one whose status is not usable yet.
+    void note_heard(uint32_t now_ms);
+    // Another slot is in active use. A frame nobody answers can keep the radio
+    // busy for 60 ms, so meanwhile a receiver that is offline is not called at
+    // all, nor a dozing one with a mere heartbeat. Both announce themselves.
+    // Other content for a receiver we hear does not wait.
+    void set_background(bool background) { background_ = background; }
 
     bool online(uint32_t now_ms) const;
     bool has_status() const { return has_status_; }
@@ -138,6 +150,8 @@ public:
 
 private:
     bool motion_pending() const { return dx_ != 0 || dy_ != 0 || wheel_ != 0 || pan_ != 0; }
+    bool heard(uint32_t now_ms) const;
+    bool held_back(uint32_t now_ms) const;
     void lost(uint32_t now_ms);
     void drop_motion();
 
@@ -170,6 +184,9 @@ private:
     bool has_status_ = false;
     StatusMessage status_;
     uint32_t last_status_ms_ = 0;
+    bool heard_any_ = false;
+    uint32_t last_heard_ms_ = 0;
+    bool background_ = false;
     SenderStats stats_;
 };
 

@@ -37,6 +37,8 @@ void DongleSender::set_selected(bool selected) {
         return;
     }
     selected_ = selected;
+    retry_wait_ = false;  // an offline receiver may be backing off for seconds
+    consecutive_losses_ = 0;
     release_all();
 }
 
@@ -130,6 +132,9 @@ bool DongleSender::poll(uint32_t now_ms, StateMessage* out) {
     if (retry_wait_ && !reached(now_ms, retry_at_ms_)) {
         return false;
     }
+    if (held_back(now_ms)) {
+        return false;
+    }
     const uint32_t refresh = held()                       ? timing_.held_refresh_ms
                              : !selected_ && peer_dozing() ? timing_.doze_refresh_ms
                                                            : timing_.idle_refresh_ms;
@@ -189,8 +194,7 @@ void DongleSender::lost(uint32_t now_ms) {
     in_flight_ = false;
     ++stats_.lost;
     important_ = important_ || in_flight_important_;  // a lost frame's content is still owed
-    const bool dozing = has_status_ && status_.dozing;
-    if (dozing) {
+    if (peer_dozing() && heard(now_ms)) {
         // It is asleep between wake windows, not out of range: keep everything
         // and try again before its window closes.
         dx_ = clamp_add(dx_, in_flight_msg_.dx);
@@ -217,15 +221,34 @@ void DongleSender::lost(uint32_t now_ms) {
         pan_ = clamp_add(pan_, in_flight_msg_.pan);
     }
     dirty_ = true;
-    const uint32_t shift = std::min<uint32_t>(consecutive_losses_ - 1u, 8u);
-    retry_at_ms_ = now_ms + std::min(timing_.retry_ms << shift, timing_.max_retry_ms);
+    const uint32_t shift = std::min<uint32_t>(consecutive_losses_ - 1u, 12u);
+    const uint32_t longest = !selected_ && !heard(now_ms) ? timing_.offline_probe_ms : timing_.max_retry_ms;
+    retry_at_ms_ = now_ms + std::min(timing_.retry_ms << shift, longest);
     retry_wait_ = true;
+}
+
+bool DongleSender::heard(uint32_t now_ms) const {
+    return heard_any_ && !reached(now_ms, last_heard_ms_ + timing_.offline_after_ms);
+}
+
+void DongleSender::note_heard(uint32_t now_ms) {
+    if (!heard(now_ms)) {  // it is back: stop backing off
+        retry_wait_ = false;
+        consecutive_losses_ = 0;
+    }
+    heard_any_ = true;
+    last_heard_ms_ = now_ms;
+}
+
+bool DongleSender::held_back(uint32_t now_ms) const {
+    return background_ && !selected_ && (!heard(now_ms) || (peer_dozing() && !urgent()));
 }
 
 void DongleSender::on_status(const StatusMessage& status, uint32_t now_ms) {
     status_ = status;
     has_status_ = true;
     last_status_ms_ = now_ms;
+    note_heard(now_ms);
     ++stats_.statuses;
 }
 
@@ -241,8 +264,11 @@ uint32_t DongleSender::next_deadline_ms(uint32_t now_ms) const {
     if (in_flight_) {
         return until(in_flight_since_ms_ + timing_.ack_timeout_ms);
     }
-    if (retry_wait_) {
+    if (retry_wait_ && !reached(now_ms, retry_at_ms_)) {
         return until(retry_at_ms_);
+    }
+    if (held_back(now_ms)) {
+        return timing_.offline_after_ms;  // until it is heard, or the active slot goes quiet
     }
     if (dirty_ || !queue_.empty() || motion_pending() || !sent_any_) {
         return 0;

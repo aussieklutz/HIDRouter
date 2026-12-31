@@ -65,6 +65,8 @@ jobs:
           cache-dependency-path: tools/hidrouter-ui/go.sum
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: test
+        run: go test ./...
       - name: vet (Linux and Windows)
         run: |
           go vet ./...

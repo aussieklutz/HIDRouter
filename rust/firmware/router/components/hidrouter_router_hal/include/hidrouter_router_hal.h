@@ -257,6 +257,10 @@ bool hal_router_event_wait(hal_router_event_t *out, uint32_t timeout_ms);
 uint32_t hal_router_queue_drops(void);
 void hal_router_reset_queue_drops(void);
 
+// Runs `task` as the router task: its own core, above everything there but the
+// USB host. The caller's task ends; returns only on failure.
+void hal_router_task_start(void (*task)(void *));
+
 uint32_t hal_now_ms(void);
 uint32_t hal_now_us(void);
 int hal_nvs_init(void);
@@ -339,13 +343,20 @@ int hal_hub_selected(void);
 void hal_hub_apply(const hal_pipeline_output_t *out, uint32_t t_us);
 hal_hub_rx_result_t hal_hub_on_radio_rx(const uint8_t mac[6], int8_t rssi, const uint8_t *frame, size_t len,
                                         uint32_t now_ms);
-void hal_hub_on_radio_sent(const uint8_t mac[6], bool delivered, uint32_t now_ms);
+void hal_hub_on_radio_sent(const uint8_t mac[6], bool delivered, uint32_t now_ms, uint32_t t_us);
+void hal_hub_note_activity(uint32_t now_ms);
 void hal_hub_pump(uint32_t now_ms);
 uint32_t hal_hub_next_deadline_ms(uint32_t now_ms);
 bool hal_hub_online(int slot, uint32_t now_ms);
 uint32_t hal_hub_take_presence_changes(uint32_t now_ms);
 int hal_hub_json(char *out, size_t capacity, uint32_t now_ms);
 void hal_hub_reset_stats(void);
+int hal_hub_stalls_json(char *out, size_t capacity, uint32_t now_ms);
+void hal_hub_reset_stalls(void);
+void hal_hub_force_rate(uint8_t mbps);
+// Times the parts of sealing a frame, back to back; writes JSON.
+int hal_bench_json(char *out, size_t capacity);
+int hal_hub_telemetry_json(char *out, size_t capacity, uint32_t now_ms, uint32_t since);
 
 #ifdef __cplusplus
 }

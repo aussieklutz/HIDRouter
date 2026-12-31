@@ -20,6 +20,7 @@ pub mod hid;
 pub mod hid_descriptor;
 pub mod input_pipeline;
 pub mod json;
+pub mod key_watch;
 pub mod link_controller;
 pub mod palette;
 pub mod report_scheduler;

@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use std::ffi::{c_char, CStr, CString};
 use std::time::Duration;
 
+use hidrouter_core::key_watch::{KeyEvent, KeyWatch};
 use hidrouter_core::dongle::{encode_bind, tx_level_name, BindRequest};
 use hidrouter_core::hid::{usage, DecodedInput, KeyboardState};
 use hidrouter_core::MAX_KEYS;
@@ -451,8 +452,12 @@ mod hw {
         unsafe { hal::hal_hub_on_radio_rx(mac.as_ptr(), rssi, frame.as_ptr(), frame.len(), now_ms) }
     }
 
-    pub fn hub_on_radio_sent(mac: &[u8; 6], delivered: bool, now_ms: u32) {
-        unsafe { hal::hal_hub_on_radio_sent(mac.as_ptr(), delivered, now_ms) }
+    pub fn hub_on_radio_sent(mac: &[u8; 6], delivered: bool, now_ms: u32, t_us: u32) {
+        unsafe { hal::hal_hub_on_radio_sent(mac.as_ptr(), delivered, now_ms, t_us) }
+    }
+
+    pub fn hub_note_activity(now_ms: u32) {
+        unsafe { hal::hal_hub_note_activity(now_ms) }
     }
 
     pub fn hub_pump(now_ms: u32) {
@@ -477,6 +482,26 @@ mod hw {
 
     pub fn hub_reset_stats() {
         unsafe { hal::hal_hub_reset_stats() }
+    }
+
+    pub fn hub_stalls_json(buf: &mut [u8], now_ms: u32) -> i32 {
+        unsafe { hal::hal_hub_stalls_json(buf.as_mut_ptr() as *mut c_char, buf.len(), now_ms) }
+    }
+
+    pub fn hub_telemetry_json(buf: &mut [u8], now_ms: u32, since: u32) -> i32 {
+        unsafe { hal::hal_hub_telemetry_json(buf.as_mut_ptr() as *mut c_char, buf.len(), now_ms, since) }
+    }
+
+    pub fn hub_force_rate(mbps: u8) {
+        unsafe { hal::hal_hub_force_rate(mbps) }
+    }
+
+    pub fn bench_json(buf: &mut [u8]) -> i32 {
+        unsafe { hal::hal_bench_json(buf.as_mut_ptr() as *mut c_char, buf.len()) }
+    }
+
+    pub fn hub_reset_stalls() {
+        unsafe { hal::hal_hub_reset_stalls() }
     }
 
     pub fn slot_label(info: &hal::hal_slot_info_t) -> String {
@@ -721,6 +746,8 @@ fn char_to_usage(c: char, modifiers: &mut u8, key: &mut u8) -> bool {
 struct Router {
     link: LinkController,
     pipeline: InputPipeline,
+    key_watch: KeyWatch,
+    key_repeats: u32,
     scheduler: ReportScheduler,
     config: SlotConfig,
     committed_slot: i32,
@@ -766,6 +793,8 @@ impl Router {
         Self {
             link: LinkController::default(),
             pipeline: InputPipeline::new(),
+            key_watch: KeyWatch::default(),
+            key_repeats: 0,
             scheduler: ReportScheduler::default(),
             config,
             committed_slot: 0,
@@ -879,6 +908,9 @@ impl Router {
             if out.control.action != ControlAction::None || out.keyboard_changed {
                 self.apply_output(out, hw::now_us());
             }
+            if let Some((source, event)) = self.key_watch.tick(hw::now_ms()) {
+                self.emit_key_event(source, event);
+            }
             self.link.tick(hw::now_ms());
             self.drain_actions();
             self.pump();
@@ -935,16 +967,24 @@ impl Router {
                     self.usb_sources[source] = false;
                     self.usb_keyboards[source] = false;
                 }
+                if let Some(key_event) = self.key_watch.on_removed(event.source, hw::now_ms()) {
+                    self.emit_key_event(event.source, key_event);
+                }
                 let out = self.pipeline.on_source_removed(event.source);
                 self.apply_output(out, event.t_us);
                 self.emit_event("usb_detached", &format!(",\"source\":{}", event.source));
             }
-            MSG_USB_ERROR => self.usb_transfer_errors += 1,
+            MSG_USB_ERROR => {
+                self.usb_transfer_errors += 1;
+                // The driver does not restart the interface: whatever it held
+                // stays held until it is replugged.
+                self.emit_event("usb_error", &format!(",\"source\":{}", event.source));
+            }
             MSG_BLE => self.handle_ble(event),
             MSG_BUTTON => self.handle_button(event.button),
             MSG_RADIO_RX => self.handle_radio_rx(event),
             MSG_RADIO_SENT => {
-                hw::hub_on_radio_sent(&event.radio_mac, event.delivered, hw::now_ms());
+                hw::hub_on_radio_sent(&event.radio_mac, event.delivered, hw::now_ms(), event.t_us);
                 hw::hub_pump(hw::now_ms());
             }
             MSG_RECEIVER_ATTACHED => self.handle_receiver_attached(event),
@@ -965,6 +1005,28 @@ impl Router {
     fn handle_usb_input(&mut self, source: u8, input: DecodedInput, t_us: u32) {
         let out = self.pipeline.on_input(source, &input, hw::now_ms());
         self.apply_output(out, t_us);
+        if input.has_keyboard && !input.keyboard_rollover {
+            if let Some(event) = self.key_watch.on_report(source, &input.keyboard, hw::now_ms()) {
+                self.emit_key_event(source, event);
+            }
+        }
+    }
+
+    /// Never says which key: these events are meant to be logged.
+    fn emit_key_event(&mut self, source: u8, event: KeyEvent) {
+        let (name, fields) = match event {
+            KeyEvent::Repeat { gap_ms } => {
+                self.key_repeats += 1;
+                ("key_repeat", format!(",\"gap_ms\":{}", gap_ms))
+            }
+            KeyEvent::LongHold { ms } => ("key_long_hold", format!(",\"ms\":{}", ms)),
+            KeyEvent::LongHoldEnd { ms } => ("key_long_hold_end", format!(",\"ms\":{}", ms)),
+            KeyEvent::HeldAtUnplug { keys, ms, quiet_ms } => (
+                "key_held_at_unplug",
+                format!(",\"keys\":{},\"ms\":{},\"quiet_ms\":{}", keys, ms, quiet_ms),
+            ),
+        };
+        self.emit_event(name, &format!(",\"source\":{}{}", source, fields));
     }
 
     fn apply_output(&mut self, out: PipelineOutput, t_us: u32) {
@@ -1035,6 +1097,9 @@ impl Router {
             PasskeyAction::None => {}
         }
 
+        if out.keyboard_changed || out.mouse_changed || out.consumer_changed {
+            hw::hub_note_activity(now);
+        }
         if self.link.snapshot(now).active_receiver {
             let mut o: hal::hal_pipeline_output_t = zero();
             o.keyboard_changed = out.keyboard_changed;
@@ -2140,6 +2205,41 @@ impl Router {
         }
     }
 
+    fn telemetry_json(&self, since: u32) -> Option<String> {
+        let now = hw::now_ms();
+        let mut buf = [0u8; 3072];
+        let len = hw::hub_telemetry_json(&mut buf, now, since);
+        if len < 0 {
+            return None;
+        }
+        let mouse = &self.latency[report_kind(ReportKind::Mouse) as usize];
+        Some(format!(
+            "{{\"up_ms\":{},\"fw\":\"{}\",\"slot\":{},\"usb_inputs\":{},\"usb_errors\":{},\"queue_drops\":{},\"key_repeats\":{},\"ble\":{{\"sent\":{},\"no_buffers\":{},\"errors\":{},\"mouse_mean_us\":{},\"mouse_max_us\":{}}},\"hub\":{}}}",
+            now,
+            fw_version(),
+            self.link.snapshot(now).active_slot + 1,
+            self.usb_inputs,
+            self.usb_transfer_errors,
+            hw::queue_drops(),
+            self.key_repeats,
+            self.notifies,
+            self.notify_no_buffers,
+            self.notify_errors,
+            if mouse.count == 0 { 0 } else { mouse.sum_us / mouse.count as u64 },
+            mouse.max_us,
+            String::from_utf8_lossy(&buf[..len as usize])
+        ))
+    }
+
+    fn stalls_json(&self) -> Option<String> {
+        let mut buf = [0u8; 4096];
+        let len = hw::hub_stalls_json(&mut buf, hw::now_ms());
+        if len < 0 {
+            return None;
+        }
+        Some(String::from_utf8_lossy(&buf[..len as usize]).into_owned())
+    }
+
     fn swap_slots(&mut self, a: i32, b: i32) {
         self.drain_actions();
         let now = hw::now_ms();
@@ -2215,6 +2315,46 @@ impl Router {
             "receivers" => {
                 let result = self.receivers_json();
                 self.reply_ok(id, &result);
+            }
+            "rate" => {
+                let mbps = match argv.get(1).copied() {
+                    Some("auto") => 0,
+                    Some("1") => 1,
+                    Some("6") => 6,
+                    Some("12") => 12,
+                    Some("24") => 24,
+                    _ => {
+                        self.reply_error(id, "rate auto|1|6|12|24");
+                        return;
+                    }
+                };
+                hw::hub_force_rate(mbps);
+                self.reply_ok(id, "");
+            }
+            "bench" => {
+                let mut buf = [0u8; 512];
+                let len = hw::bench_json(&mut buf);
+                if len < 0 {
+                    self.reply_error(id, "bench failed");
+                } else {
+                    self.reply_ok(id, &String::from_utf8_lossy(&buf[..len as usize]));
+                }
+            }
+            "telemetry" => {
+                let since = argv.get(1).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+                match self.telemetry_json(since) {
+                    Some(result) => self.reply_ok(id, &result),
+                    None => self.reply_error(id, "telemetry too large"),
+                }
+            }
+            "stalls" => {
+                if argv.get(1) == Some(&"reset") {
+                    hw::hub_reset_stalls();
+                }
+                match self.stalls_json() {
+                    Some(result) => self.reply_ok(id, &result),
+                    None => self.reply_error(id, "stalls too large"),
+                }
             }
             "receiver" if argv.get(1) == Some(&"issue") => {
                 let slot = argv.get(2).map(|s| parse_slot(*s)).unwrap_or(-1);
@@ -2477,7 +2617,7 @@ impl Router {
             }
             "help" => self.reply_ok(
                 id,
-                "\"hello | state | stats [reset] | events [since] | history | usb | select N | next | pair [auto|keyboard|none] | cancel | clear [N] | label N [TEXT] | swap A B | color N NAME | receiver power N low|default|high | passkey DIGITS | receivers | receiver issue N MAC | inject key|keys|text|mouse|click|consumer|release ... | config [k v] | reboot | factory_reset confirm\"",
+                "\"hello | state | stats [reset] | events [since] | history | usb | select N | next | pair [auto|keyboard|none] | cancel | clear [N] | label N [TEXT] | swap A B | color N NAME | receiver power N low|default|high | passkey DIGITS | receivers | stalls [reset] | telemetry [since] | rate auto|1|6|12|24 | bench | receiver issue N MAC | inject key|keys|text|mouse|click|consumer|release ... | config [k v] | reboot | factory_reset confirm\"",
             ),
             _ => self.reply_error(id, "unknown command; try help"),
         }
@@ -2751,9 +2891,13 @@ fn main() {
         log::error!("USB host init failed");
     }
 
-    let mut router = Router::new();
-    // Run the loop on the app_main task, as the verified 0.1.0 build did.
-    // `std::thread::spawn` asserts in its spawn-hook TLS allocation on this
-    // ESP-IDF/Rust combination, rebooting the router before it can serve.
-    router.run();
+    // A plain FreeRTOS task: `std::thread::spawn` asserts in its spawn-hook TLS
+    // allocation on this ESP-IDF/Rust combination, rebooting the router before
+    // it can serve.
+    unsafe { hal::hal_router_task_start(Some(router_task)) };
+    log::error!("router task not started");
+}
+
+unsafe extern "C" fn router_task(_: *mut core::ffi::c_void) {
+    Router::new().run()
 }

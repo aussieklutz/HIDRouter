@@ -41,6 +41,48 @@ The backend records its page (with the token) in the user config directory
 
 `-listen` picks the preferred port.
 
+## Diagnostics log
+
+Off until you turn it on, with **Keep a log** in the page or on the command line:
+
+| | |
+|---|---|
+| `-log on` | on, and remembered for later launches |
+| `-log off` | off, and remembered |
+| `-log once` | on until the program ends; the remembered setting stays |
+
+If the program is already running, these change that one and exit; otherwise it
+starts as usual (add `-background` for no page). When on, it records the router's health in the
+background, for problems that only show up now and then:
+
+- every 30 s, the `telemetry` counters: delivery times, lost frames, errors;
+- each slow delivery (over 30 ms) with its likely cause;
+- events such as USB errors, reconnects, and stuck or doubled keys.
+
+**Something just went wrong** adds a full snapshot, with a note if you like.
+
+It never records what you type. The router reports a stuck or doubled key
+without saying which one, and only the events and fields listed in
+`telemetry.go` are kept. Labels, addresses and the router's `history` are not.
+
+Entries wait in memory and are written once a minute (a mark at once), one JSON
+object per line. Each launch and each day starts a new file, and files older
+than 14 days are deleted. They are in `logs`, in the program's own folder with
+its settings:
+
+| System | Folder |
+|---|---|
+| Windows | `%APPDATA%\hidrouter-ui` |
+| Linux | `~/.config/hidrouter-ui` |
+| macOS | `~/Library/Application Support/hidrouter-ui` |
+
+`-log-summary` counts what each file holds. **Start with Windows** runs
+`hidrouter-ui -background` at login: no browser tab, no window.
+
+Only one program can use the router's serial port. **Release port for 3 min**,
+or `hidrouter-ui -release`, frees it; `hidrouter flash` does so by itself.
+Counters need USB: over Bluetooth only events are kept.
+
 ## Safety
 
 - The server listens on 127.0.0.1 only, and each run has a random token (in

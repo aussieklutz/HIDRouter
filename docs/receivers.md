@@ -182,6 +182,14 @@ input flows to the receiver immediately.
 - `receivers` on the router console lists each receiver: online, RSSI, USB
   state, host LEDs, frames, losses, authentication failures, replays, stale
   echoes, radio delivery time, and router input→radio latency.
+- `stalls` finds hitches: how long input for the active receiver took from USB
+  to the radio's acknowledgement, as a histogram, and for each delivery over
+  30 ms (the last 24) what was going on. A large `loop_us` means the router was
+  late, `radio_us` that a single frame took long, `lost` that frames were
+  resent, and `other_slots` which receivers shared the radio. The totals
+  (`loop_us`, `seal_us`, `send_us`, `radio_us`) time each step. `mouse_gaps`
+  counts pauses between the mouse's own reports. Bluetooth slots are not
+  covered; see `stats`.
 
 ## Power and LED
 
@@ -195,14 +203,23 @@ input flows to the receiver immediately.
   backing off (heartbeats to an unselected dozing receiver go every 4 s, not
   every second), and does not drop motion, so a selection or the first key
   after an idle spell lands within about one interval and wakes it.
-- **Router side:** reaching a dozing receiver takes a burst of retries until
-  one lands in its wake window. While the active receiver is in use, those
-  bursts would sit in the radio's queue ahead of its input and make it
-  stutter, so the router holds back heartbeats (never real content: input,
-  releases, selection or identity changes) to dozing receivers until the
-  active one has been quiet for 300 ms, and at most for 8 s. A dozing
-  receiver allows the router 10 s of silence (3 s when awake) before calling
-  it gone. `receivers` counts these as `deferred`.
+- **Router side:** a frame nobody answers can keep the router's radio busy for
+  60 ms, and a dozing receiver answers only in its wake window. So while the
+  active slot (receiver or Bluetooth) is in use, and for 2 s after, dozing
+  receivers get no heartbeats. Real content (input, releases, selection or
+  identity changes) never waits. A dozing receiver allows the router 10 s of
+  silence (3 s when awake), so its LED may blink "router lost" meanwhile; that
+  is harmless and ends with the next heartbeat or selection.
+- **Offline receivers:** one not heard from for 3 s is offline, even if its
+  last status said it was dozing. It is not called at all while the active slot
+  is in use, and otherwise once every 5 s. It sends a status every second once
+  it is powered again, and the router answers that at once.
+- **Radio rate:** frames to the active receiver start at 1 Mbit/s and step up
+  to 6, 12 and 24. A step up needs its chip below 80 °C, and is kept only if
+  frames got quicker without getting lost; one that failed is tried again after
+  a minute, then after twice as long each time. At 85 °C it steps back down.
+  Everyone else is always called at 1 Mbit/s, which reaches furthest. `rate`
+  on the console fixes the rate, to compare.
 - **80 MHz CPU**, plenty for ESP-NOW and USB HID.
 - **Transmit power, set on the router**: low 9, default 12 or high 15 dBm per
   receiver (`receiver power N low|default|high`, or the slot manager). It is

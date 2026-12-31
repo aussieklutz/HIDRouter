@@ -7,6 +7,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"crypto/rand"
 	"embed"
 	"encoding/hex"
@@ -19,9 +21,11 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -48,14 +52,38 @@ func main() {
 	listen := flag.String("listen", defaultListen, "address for the local web UI")
 	noBrowser := flag.Bool("no-browser", false, "do not open a browser tab")
 	demo := flag.Bool("demo", false, "run against a simulated router (no hardware; for trying the UI)")
+	background := flag.Bool("background", false, "run without a browser tab or console window (for starting at login)")
+	logMode := flag.String("log", "", "diagnostics log: on or off (remembered), or once (until the program ends); also tells a running backend")
+	release := flag.Bool("release", false, "ask the running backend to free the router's port for 3 minutes, and exit")
+	summary := flag.Bool("log-summary", false, "print what the diagnostics log holds, and exit")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("hidrouter-ui", version)
 		return
 	}
+	if *logMode != "" && !validLogMode(*logMode) {
+		log.Fatalf("-log must be on, off or once, not %q", *logMode)
+	}
+	if *release {
+		if err := releasePort(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *demo {
 		*mode = "demo"
+	}
+	if *background {
+		*noBrowser = true
+	}
+	logDir, settings, err := recorderPaths(*demo)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if *summary {
+		NewRecorder(nil, logDir, settings).summarize(bufio.NewWriter(os.Stdout))
+		return
 	}
 
 	if host, _, err := net.SplitHostPort(*listen); err != nil || (host != "127.0.0.1" && host != "localhost") {
@@ -66,6 +94,13 @@ func main() {
 	// stop. A record nothing answers for is stale: remove it and start clean.
 	// A demo is separate from the real backend: it neither finds nor replaces it.
 	if url, ok := runningInstance(); ok && !*demo {
+		if *logMode != "" {
+			if err := tellInstance(url, "/api/log/set", map[string]string{"log": *logMode}); err != nil {
+				log.Fatal(err)
+			}
+			log.Printf("already running; diagnostics log: %s", *logMode)
+			return
+		}
 		log.Printf("already running; opening %s", url)
 		if !*noBrowser {
 			openBrowser(url)
@@ -91,6 +126,13 @@ func main() {
 	token := hex.EncodeToString(tokenBytes)
 
 	manager := NewManager(*mode, *port, *bleAddr)
+	recorder := NewRecorder(manager, logDir, settings)
+	if *logMode != "" {
+		if err := recorder.SetLog(*logMode); err != nil {
+			log.Fatal(err)
+		}
+	}
+	go recorder.Run()
 
 	static, _ := fs.Sub(webFiles, "web")
 	mux := http.NewServeMux()
@@ -110,6 +152,64 @@ func main() {
 	api("/api/reconnect", func(w http.ResponseWriter, r *http.Request) {
 		manager.Reconnect()
 		writeJSON(w, map[string]bool{"ok": true})
+	})
+	post := func(path string, h func(r *http.Request) error) {
+		api(path, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "POST only", http.StatusMethodNotAllowed)
+				return
+			}
+			if err := h(r); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			writeJSON(w, map[string]bool{"ok": true})
+		})
+	}
+	post("/api/release", func(*http.Request) error {
+		manager.Release(3 * time.Minute)
+		return nil
+	})
+	api("/api/log", func(w http.ResponseWriter, r *http.Request) {
+		status := recorder.Status()
+		if autostartOffered && !*demo {
+			on := autostart()
+			status.Autostart = &on
+		}
+		writeJSON(w, status)
+	})
+	post("/api/log/set", func(r *http.Request) error {
+		var req struct {
+			Log       string `json:"log"` // on, off or once
+			Autostart *bool  `json:"autostart"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			return err
+		}
+		if req.Log != "" {
+			if err := recorder.SetLog(req.Log); err != nil {
+				return err
+			}
+		}
+		if req.Autostart != nil && !*demo {
+			return setAutostart(*req.Autostart)
+		}
+		return nil
+	})
+	post("/api/log/mark", func(r *http.Request) error {
+		var req struct {
+			Note string `json:"note"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			return err
+		}
+		return recorder.Mark(req.Note)
+	})
+	post("/api/log/open", func(*http.Request) error {
+		if err := os.MkdirAll(logDir, 0o700); err != nil {
+			return err
+		}
+		return openFolder(logDir)
 	})
 	api("/api/cmd", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -177,7 +277,65 @@ func main() {
 	if !*noBrowser {
 		openBrowser(url)
 	}
+	stopped := make(chan os.Signal, 1)
+	signal.Notify(stopped, os.Interrupt, syscall.SIGTERM) // on Windows also closing the window, logging off
+	go func() {
+		<-stopped
+		recorder.Flush()
+		os.Exit(0)
+	}()
+	if *background {
+		hideConsole()
+	}
 	log.Fatal(http.Serve(listener, mux))
+}
+
+// recorderPaths returns the diagnostics log's folder and the settings file. A
+// demo keeps to itself.
+func recorderPaths(demo bool) (dir, settings string, err error) {
+	if demo {
+		base := filepath.Join(os.TempDir(), "hidrouter-ui-demo")
+		return filepath.Join(base, "logs"), filepath.Join(base, "settings.json"), nil
+	}
+	config, err := os.UserConfigDir()
+	if err != nil {
+		return "", "", err
+	}
+	base := filepath.Join(config, "hidrouter-ui") // beside instance.json
+	return filepath.Join(base, "logs"), filepath.Join(base, "settings.json"), nil
+}
+
+// releasePort asks the running backend, if any, to let go of the router.
+func releasePort() error {
+	page, ok := runningInstance()
+	if !ok {
+		return nil // nothing holds it
+	}
+	return tellInstance(page, "/api/release", nil)
+}
+
+// tellInstance posts to the running backend whose page is given.
+func tellInstance(page, path string, body any) error {
+	base, token, _ := strings.Cut(page, "/#t=")
+	data, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, base+path, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("X-Token", token)
+	client := http.Client{Timeout: 5 * time.Second}
+	res, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("the running backend refused (%s); it may be an older version", res.Status)
+	}
+	return nil
 }
 
 // instanceFile records the running backend's URL (it carries the token), in
