@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version, without the v (e.g. 0.0.2)"
+        description: "Version, without the v (e.g. 0.0.4)"
         required: true
       prerelease:
         description: "Mark as a pre-release"
@@ -37,7 +37,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           if [[ ! "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::version must look like 0.0.2 or 0.0.2-rc.1"; exit 1
+            echo "::error::version must look like 0.0.4 or 0.0.4-rc.1"; exit 1
           fi
           if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
             echo "::error::tag v$VERSION already exists"; exit 1

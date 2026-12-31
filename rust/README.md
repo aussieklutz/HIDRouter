@@ -1,21 +1,22 @@
 # HID Router — Rust port
 
-**Release: v0.0.2.**
+**Release: v0.0.3.** In development: 0.0.4.
 
 This directory is the Rust conversion of the ESP32-S3 firmware. The C/C++
-firmware under `firmware/` is untouched and remains the reference.
+firmware under `firmware/` remains the reference, and supplies the hardware
+drivers this firmware is built on.
 
 ## Status
 
 | Layer | State |
 |---|---|
-| Portable core (protocol, link policy, scheduling, HID decoding, slot policy) | **Ported and tested** — 125 host tests, same set as `tests/host` (the stall recorder is C++ only, the key watch Rust only) |
-| Receiver firmware | **Rust app + C driver shim** (TinyUSB HID/CDC, ESP-NOW/AES-CCM, WS2812). Builds (1.23 MB) and runs on hardware: green (slot 1) and purple (slot 2) verified online; orange (slot 6) was flashed earlier and is currently unplugged. |
-| Router firmware | **Rust orchestrator + C driver shim** (USB host HID, NimBLE HID, slot store, WS2812 indicator, UART console, receiver hub). Builds (1.58 MB) and runs on hardware; `hello`/`state`/`stats`/`receivers` verified, BLE + USB HID + ESP-NOW working, and all NVS bonds/labels/receiver bindings survived the flash. |
+| Portable core (protocol, link policy, scheduling, HID decoding, slot policy) | **Ported and tested** — 125 host tests; `tests/host` checks the C++ core the same way. The stall recorder and radio rate control are C++ only, the key watch Rust only |
+| Receiver firmware | **Rust app + C driver shim** (TinyUSB HID/CDC, ESP-NOW/AES-CCM, WS2812). Runs on three boards. |
+| Router firmware | **Rust orchestrator + C driver shim** (USB host HID, NimBLE HID, slot store, WS2812 indicator, UART console, receiver hub). Runs on hardware with BLE, USB HID and ESP-NOW together; bonds, labels and receiver bindings survive an update. |
 
 The Rust application owns the policy (`hidrouter-core` and the receiver/router
-orchestrators). The proven hardware stacks are compiled unchanged behind small
-C shims, because ESP-IDF has no Rust bindings for USB host HID, TinyUSB HID or
+orchestrators). The proven hardware stacks are compiled from `firmware/` behind
+small C shims, because ESP-IDF has no Rust bindings for USB host HID, TinyUSB HID or
 the NimBLE HID stack.
 
 ## Layout

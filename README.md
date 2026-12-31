@@ -9,10 +9,10 @@ appears as an ordinary wired keyboard and mouse, so it even works in the BIOS.
 
 ![Overview: keyboard and mouse into the router; the router serves Bluetooth hosts and USB receivers](docs/images/overview.svg)
 
-> **v0.0.2 is the Rust firmware.** The shipping router and receiver firmware now
-> lives in [`rust/`](rust/) and is built with Cargo + `espflash`. The original
-> C/C++ tree under `firmware/` is kept as the reference implementation and for
-> the optional test harness.
+> **The firmware is Rust since v0.0.2.** The router and receiver firmware lives in
+> [`rust/`](rust/) and is built with Cargo + `espflash`. The C/C++ tree under
+> `firmware/` supplies its hardware drivers, and is kept as the reference
+> implementation and for the optional test harness.
 
 - **Six independent slots.** Every slot is its own Bluetooth device
   (`HIDRTR_BLUE_3` and so on) with its own address and bond, so hosts never
@@ -85,7 +85,7 @@ silkscreen on your board for the port names.*
 
 Download the latest **[release](../../releases/latest)**:
 `hidrouter-router-X.Y.Z.bin`, `hidrouter-receiver-X.Y.Z.bin` and the slot
-manager for your system. The current Rust release is **v0.0.2**. To build it
+manager for your system. The current Rust release is **v0.0.3**. To build it
 yourself instead, see [Building](#building).
 
 ### 2. Flash the router
@@ -135,9 +135,22 @@ second.
    the cable, never over the air.
 3. Plug the receiver into the computer it should serve. Done.
 
-Later updates don't need the buttons: `bootloader` on a running receiver's
-console (or `hidrouter flash receiver` for the C reference) puts it into
-flashing mode, then write the Rust image with `espflash`.
+### Updating
+
+Use the `-app.bin` images, written at `0x10000`. The full images above erase the
+pairings, labels and receiver bindings.
+
+```bash
+esptool --chip esp32s3 write-flash 0x10000 hidrouter-router-X.Y.Z-app.bin
+esptool --chip esp32s3 write-flash 0x10000 hidrouter-receiver-X.Y.Z-app.bin
+```
+
+- Close the slot manager first, or click **Release port for 3 min** in it: it
+  holds the router's port.
+- A receiver goes into flashing mode with BOOT and RESET as above, or with
+  `bootloader` on its console. Unplug it and plug it back in afterwards.
+- Coming from 0.0.2, only the router needs updating: the radio protocol did not
+  change in 0.0.3. When in doubt, update the receivers too.
 
 ---
 
@@ -206,12 +219,14 @@ Both LEDs drop to a quarter of their brightness 30 s after their last change.
 A receiver lets its radio doze (waking for 10 ms every 100 ms) when its slot
 isn't selected, its computer is asleep, its router is quiet, or nobody has
 used it for 5 minutes. While it's the active slot and in use, it never dozes,
-so there's no extra latency. Selecting its slot, or the first key after 5
+so there's no extra latency, and the router leaves dozing and unplugged
+receivers alone so they can't hold up your input. Selecting its slot, or the first key after 5
 idle minutes, wakes it within about a tenth of a second. It runs at 80 MHz and
 transmits at 12 dBm by default. Its radio power (low 9, default 12, high
 15 dBm) is set per receiver on the router, in the slot manager or with
 `receiver power N low|default|high`, and each receiver's temperature shows
-there too.
+there too. The router talks faster to the active receiver (up to 24 Mbit/s) as
+long as its chip is cool enough; around 80 °C is normal in long use.
 
 ---
 
@@ -336,10 +351,10 @@ For a blank board, build single images:
 ```bash
 espflash save-image --merge --chip esp32s3 --flash-size 8mb \
   --partition-table rust/firmware/router/partitions.csv <router-elf> \
-  hidrouter-router-0.0.2.bin
+  hidrouter-router-X.Y.Z.bin
 espflash save-image --merge --chip esp32s3 --flash-size 4mb \
   --partition-table rust/firmware/receiver/partitions.csv <receiver-elf> \
-  hidrouter-receiver-0.0.2.bin
+  hidrouter-receiver-X.Y.Z.bin
 ```
 
 ### C/C++ reference
@@ -392,22 +407,22 @@ use the `cargo` + `espflash` commands above. Every run keeps raw logs in
 - **Rust firmware**: build from `rust/firmware/router` and
   `rust/firmware/receiver` with `cargo build --release`, then package with
   `espflash save-image` (see [Building](#building)). `v0.0.2` is the first
-  Rust release; the router and every receiver must come from the same release
-  because they share one radio protocol.
+  Rust release.
 - **C/C++ reference**: the original PlatformIO projects under `firmware/`
   still build, and the optional Bluetooth test harness is built from there.
 - **CI** ([ci.yml](.github/workflows/ci.yml)) runs the Rust core's `cargo
-  test`, builds the Rust router and receiver, and also builds the C reference
-  firmware; the Python tools and Go slot manager are checked as before.
+  test`, builds the Rust router and receiver, tests and builds the C reference
+  firmware and the Go slot manager, and checks the Python tools. It runs on
+  Linux.
 - **Releases** ([release.yml](.github/workflows/release.yml)): in the
-  **Actions** tab, run **Release** with a version such as `0.0.2`. It builds
+  **Actions** tab, run **Release** with a version such as `0.0.4`. It builds
   and stamps the Rust router/receiver, packages a merged image to write at
   `0x0` plus an app-only image with `espflash save-image`, builds the optional
   C harness and the slot manager, adds SHA-256 checksums, and publishes release
-  `v0.0.2` with generated notes.
+  `v0.0.4` with generated notes.
 
-Flash the router and all receivers from the same release: they share one
-radio protocol.
+The router and receivers share one radio protocol, so the simple rule is to flash
+them all from the same release.
 
 ---
 
@@ -420,7 +435,7 @@ radio protocol.
 | Receiver blinks once a second | It can't hear the router: is the router on, and is the receiver bound to this router? Move it to a front port or an extension |
 | Receiver blinks white | Not bound: plug it into the router while an empty slot is selected |
 | A program needs Scroll Lock or Pause | Hold Scroll Lock for 1 s: hotkeys are off for 30 s |
-| `hidrouter` can't find a board | Close the slot manager (it holds the router's port) or click **Release port** in it, or pass `--port` |
+| `hidrouter` can't find a board | Close the slot manager (it holds the router's port) or click **Release port for 3 min** in it, or pass `--port` |
 | The mouse hitches, or a key sticks or doubles, now and then | Tick **Keep a log** in the slot manager and click **Something just went wrong** when it happens ([details](tools/hidrouter-ui/README.md#diagnostics-log)) |
 
 ---

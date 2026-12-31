@@ -282,8 +282,14 @@ nothing is lost by waiting to hear it.
   later one was off by one: frames piled up in the driver and motion could be
   sent twice. Results are now counted per peer (`late_results`), and a frame is
   written off only after 250 ms.
+- Code runs from flash through a small cache. Encrypting a frame takes 0.14 ms
+  back to back (`bench`) but 1.7-1.9 ms in use, mostly reloading code. Timing a
+  routine in a tight loop says little about its cost in the running router.
 - A held-back heartbeat left its deadline at "now", so the loop spun without
   sleeping. Harmless at priority 1, not at 10.
+
+**Result.** Deliveries of 30 ms or more fell from 0.43 % to 0.035 %, over 3 h 48 min
+of games. That includes the faster radio rate added at the same time.
 
 **Tool.** `stalls` on the router console records each slow delivery and what
 was going on, so the next hitch does not have to be guessed at.

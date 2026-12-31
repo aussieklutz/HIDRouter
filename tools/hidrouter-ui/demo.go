@@ -152,7 +152,7 @@ func (d *demoTransport) handle(command string) (any, error) {
 		}
 		return out, nil
 	case "hello":
-		return map[string]any{"role": "router", "fw": "3.0.0-demo", "protocol": 1}, nil
+		return map[string]any{"role": "router", "fw": "demo", "protocol": 1}, nil
 	case "state":
 		return d.state(), nil
 	case "receivers":
@@ -282,7 +282,7 @@ func (d *demoTransport) state() map[string]any {
 		remaining = 96000
 	}
 	return map[string]any{
-		"fw":    "3.0.0-demo",
+		"fw":    "demo",
 		"input": map[string]any{"hotkeys_off_ms": 0, "previous_slot": 1},
 		"link": map[string]any{
 			"phase": "connected", "active_slot": d.active, "ui_slot": d.active,

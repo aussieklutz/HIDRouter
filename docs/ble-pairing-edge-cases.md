@@ -9,7 +9,7 @@ Sources consulted are listed at the end. Some behaviours (especially per-OS
 quirks) come from field experience in the exploration pass rather than from a
 specification. Those are marked *(observed)*.
 
-The Rust link controller (v0.0.2) implements the same rules, phases and drop
+The Rust link controller implements the same rules, phases and drop
 reasons, so these cases apply unchanged to the Rust router.
 
 ## A. Identity and addressing
@@ -66,7 +66,7 @@ The router has a keyboard (the attached USB one) but no display.
   This is the same as any real Bluetooth keyboard.
 - With no keyboard (mouse only), it falls back to **NoInputNoOutput**, which
   means Just Works.
-- Tools can force either (`pair io=keyboard|none`).
+- Tools can force either (`pair keyboard|none`).
 
 The exploration build used KeyboardDisplay. Against a KeyboardDisplay host
 under LE Secure Connections that selects *numeric comparison*. The router then

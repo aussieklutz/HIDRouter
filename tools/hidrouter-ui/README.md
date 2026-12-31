@@ -4,7 +4,7 @@ A small local web UI for the HID Router's slots: see what each slot holds,
 label and colour slots, drag one onto another to swap them, select, pair or
 clear them, and configure the hotkeys.
 
-It works with the Rust firmware (v0.0.2) over the same console protocol as the
+It works with the Rust firmware over the same console protocol as the
 C reference, over USB serial or Bluetooth.
 
 ```bash
@@ -26,7 +26,8 @@ go build -o hidrouter-ui.exe .
 
 `-mode serial|ble` forces one. The link is re-established when it drops.
 `-demo` runs against a simulated router (no hardware; its slots and
-addresses are invented), and `-version` prints the version.
+addresses are invented), `-no-browser` starts without opening a tab, and `-version`
+prints the version.
 
 ## One backend
 
@@ -52,8 +53,8 @@ Off until you turn it on, with **Keep a log** in the page or on the command line
 | `-log once` | on until the program ends; the remembered setting stays |
 
 If the program is already running, these change that one and exit; otherwise it
-starts as usual (add `-background` for no page). When on, it records the router's health in the
-background, for problems that only show up now and then:
+starts as usual (add `-background` for no page). When on, it records the router's
+health in the background, for problems that only show up now and then:
 
 - every 30 s, the `telemetry` counters: delivery times, lost frames, errors;
 - each slow delivery (over 30 ms) with its likely cause;

@@ -6,8 +6,8 @@ core are on hardware; the C/C++ tree under `firmware/` is the reference.
 ## What moved to Rust
 
 `rust/crates/hidrouter-core` is a byte-for-byte port of the firmware's decision
-logic and runs the same 125 host tests as `tests/host`. `no_std` + `alloc`, no
-external crates.
+logic, checked by 125 host tests that follow `tests/host`. `no_std` + `alloc`,
+no external crates.
 
 | C/C++ reference | Rust | Notes |
 |---|---|---|
@@ -21,6 +21,9 @@ external crates.
 | `router_core/ble_report_map.{hpp,cpp}` | `ble_report_map.rs` | report map and encoders |
 | `router_core/slot_palette.hpp` | `palette.rs` | names and LED levels |
 | `common/components/json_writer` | `json.rs` | append-only JSON builder |
+| (none) | `key_watch.rs` | stuck and doubled keys, reported without naming them |
+| `router_core/stall_recorder.hpp` | (none) | slow deliveries, part of `ReceiverHub` |
+| `router_core/rate_control.hpp` | (none) | radio rate to the active receiver, part of `ReceiverHub` |
 
 The applications are Rust too:
 
@@ -37,7 +40,7 @@ HID report map.
 ## What stayed in C/C++
 
 The proven hardware stacks have no maintained Rust bindings, so they are
-compiled unchanged behind small C shims:
+compiled from `firmware/` behind small C shims:
 
 | Driver | Used by | Shim |
 |---|---|---|
@@ -68,6 +71,13 @@ the drivers own their tasks, queues and USB/radio details.
 - Flashing with the original partition offsets preserved NVS: all bonds,
   labels, colours and receiver bindings survived both router and receiver
   flashes.
+
+## Verified on hardware (v0.0.3)
+
+- 3 h 48 min of games on a receiver slot: 764,719 deliveries, 97.4 % under 15 ms,
+  0.035 % at 30 ms or more, no input frames lost.
+- The radio stayed at 24 Mbit/s after the first two minutes, with the receiver's
+  chip at up to 81 °C.
 
 ## Build
 
@@ -106,10 +116,10 @@ Single images for a blank board:
 ```bash
 espflash save-image --merge --chip esp32s3 --flash-size 8mb \
   --partition-table rust/firmware/router/partitions.csv <router-elf> \
-  hidrouter-router-0.0.2.bin
+  hidrouter-router-X.Y.Z.bin
 espflash save-image --merge --chip esp32s3 --flash-size 4mb \
   --partition-table rust/firmware/receiver/partitions.csv <receiver-elf> \
-  hidrouter-receiver-0.0.2.bin
+  hidrouter-receiver-X.Y.Z.bin
 ```
 
 ## Known limitations / next
@@ -117,7 +127,10 @@ espflash save-image --merge --chip esp32s3 --flash-size 4mb \
 - The USB host HID, TinyUSB HID, NimBLE HID and slot-store layers remain C
   shims. They are intentionally reused, not a stopgap in the Rust policy.
 - On the router, the C++ reference still runs the HID descriptor parser, BLE
-  report encoding and `ReceiverHub`; the Rust versions are host-tested.
+  report encoding and `ReceiverHub`; the Rust versions are host-tested. A change
+  to the link policy (`dongle_link`) belongs in both.
+- Cargo does not notice changes under `firmware/`: see
+  [README.md](README.md#build-the-firmware).
 - CI and the release workflow build the Rust firmware with `cargo` +
   `espflash`; the optional C harness still comes from `firmware/harness`.
 - The C `bootloader` console command sets an RTC force-download flag that

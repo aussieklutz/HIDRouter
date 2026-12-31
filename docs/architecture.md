@@ -42,12 +42,15 @@ modules, reused through `hidrouter_router_hal`. The receiver is a Rust app over
   complete on the driver's own task (lessons-learned 10).
 - **Rust core** (`rust/crates/hidrouter-core`) is `no_std` + `alloc` and has no
   ESP-IDF headers: descriptor parser, input pipeline, report scheduler, link
-  controller,   the BLE report map, and the receiver link (framing, replay
-  rules, `DongleSender`, `ReceiverCore`). `cargo test` runs the 125 host cases.
+  controller, the BLE report map, the receiver link (framing, replay rules,
+  `DongleSender`, `ReceiverCore`) and `KeyWatch`, which reports stuck and doubled
+  keys without naming them. `cargo test` runs the 125 host cases.
   The C++ `router_core` under `firmware/router/components` is the reference
   implementation. On the router, the USB-host descriptor parser, the BLE
   report encoding and the `ReceiverHub` link policy still run the C++
-  reference code; the Rust parser/map are exercised by the host tests. The
+  reference code; the Rust versions are exercised by the host tests. Two parts
+  of the hub exist only in C++: `RateControl` (radio rate to the active
+  receiver) and `StallRecorder` (slow deliveries, for `stalls`). The
   receiver uses the Rust `ReceiverCore` for its link policy.
 - **C drivers reused through shims**: `dongle_radio` (ESP-NOW, AES-CCM via
   PSA, epoch counter), `json_writer`, `slot_store`, `ble_hid`, `usb_input`,
@@ -59,6 +62,10 @@ modules, reused through `hidrouter_router_hal`. The receiver is a Rust app over
   learned 12), so the stack reads keys, and restores CCCDs, from the active
   slot's record only. A slot is "paired" exactly when its record holds a
   complete bond. There is no separate flag that could disagree with it.
+
+- **Cores**: Bluetooth, Wi-Fi and the Rust `app_main` task run on core 0. The
+  router loop is a FreeRTOS task on core 1, priority 10, so the radio stacks
+  cannot hold up input.
 
 ## Link controller phases
 
@@ -82,9 +89,11 @@ Drop reasons are `slot_changed`, `slot_cleared`, `pairing_requested`,
 | Router queue → scheduler | same loop iteration |
 | Scheduler → controller | token bucket per connection interval; motion waiting 16 ms jumps the queue |
 | Controller → host | connection interval (15 ms requested) |
+| USB report → receiver's acknowledgement (receiver slots) | 97 % under 15 ms, measured over 3 h 48 min of games |
 
 The router reports ingress→notify latency histograms per report kind
-(`stats`), so router-induced lag can be measured separately from radio lag.
+(`stats`), so router-induced lag can be measured separately from radio lag. For
+receiver slots, `stalls` measures from USB to acknowledgement.
 
 ## Timing constants
 
@@ -103,3 +112,8 @@ The router reports ingress→notify latency histograms per report kind
 | Fast advertising | 30 s at 20–30 ms, then 150–200 ms | `LinkTiming::fast_advertising_ms` |
 | Connection parameters | 15 ms / 0 / 4 s, fallback 15–30 ms | `ble_hid.cpp` |
 | Long press | 1.5 s | `indicator.cpp` |
+| Other receivers left alone after input on the active slot | 2 s | `receivers.cpp` |
+| Receiver counts as offline | 3 s unheard | `SenderTiming::offline_after_ms` |
+| Frame written off without a radio result | 250 ms | `SenderTiming::ack_timeout_ms` |
+| Delivery recorded as a stall | 30 ms | `StallRecorder::kThresholdUs` |
+| Radio rate steps up below / down at | 80 °C / 85 °C | `RateControl` |

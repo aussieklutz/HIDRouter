@@ -1,6 +1,6 @@
 [package]
 name = "hidrouter-receiver"
-version = "0.0.2"
+version = "0.0.4"
 edition = "2021"
 resolver = "2"
 rust-version = "1.82"

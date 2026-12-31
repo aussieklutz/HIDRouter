@@ -10,7 +10,7 @@ mouse. Phones and tablets keep using BLE slots; any slot can be either.
 | What the computer sees | Bluetooth HID device | wired USB keyboard + mouse |
 | BIOS/UEFI, boot menus, BitLocker PIN | no | yes (boot keyboard) |
 | Switching to it | release, disconnect, cooldown, advertise, host reconnects (~1 s) | release old, select new (milliseconds) |
-| Input latency added by the link | one or more connection intervals (15 ms requested) | one ESP-NOW frame (typically under 2 ms) |
+| Input latency added by the link | one or more connection intervals (15 ms requested) | one ESP-NOW frame (2-4 ms on the radio; 97 % of input is acknowledged within 15 ms of reaching the router) |
 | Pairing edge cases (bond loss, RPAs, Service Changed, ...) | all of [ble-pairing-edge-cases.md](ble-pairing-edge-cases.md) | none: the OS never pairs anything |
 | Lock LEDs from the computer | yes | yes |
 | Wake a sleeping computer | depends on the host | yes, by a key or button press (USB remote wakeup) |
@@ -32,7 +32,7 @@ the GPIO43/44 edge pads. The C reference's PlatformIO board file is
   prefer a front port or a short extension.
 - Some batches wire the LED as RGB, others GRB: `config led_order rgb|grb`.
 
-## Firmware (v0.0.2)
+## Firmware
 
 The shipping receiver firmware is Rust: `rust/firmware/receiver`, built on
 `hidrouter-core` with the proven TinyUSB, ESP-NOW/AES-CCM and `led_strip`
@@ -46,8 +46,9 @@ cargo build --release
 espflash flash --partition-table rust/firmware/receiver/partitions.csv <receiver-elf>
 ```
 
-Flash the router and every receiver from the same release: they share one
-radio protocol.
+The router and receivers share one radio protocol, so the simple rule is to flash
+them all from the same release. The protocol did not change between 0.0.2 and
+0.0.3, so 0.0.2 receivers work with a 0.0.3 router.
 
 ## What the computer sees
 
@@ -180,7 +181,7 @@ input flows to the receiver immediately.
   ESP-NOW share the radio through the coexistence scheduler; measure with
   `receivers` (`ack_mean_us`, `lost`) and BLE `stats`.
 - `receivers` on the router console lists each receiver: online, RSSI, USB
-  state, host LEDs, frames, losses, authentication failures, replays, stale
+  state, host LEDs, temperature, transmit power, radio rate, frames, losses, authentication failures, replays, stale
   echoes, radio delivery time, and router input→radio latency.
 - `stalls` finds hitches: how long input for the active receiver took from USB
   to the radio's acknowledgement, as a histogram, and for each delivery over
@@ -242,7 +243,7 @@ remembers both for its next boot.
 The receiver's only USB port is its keyboard, so flashing goes through ROM
 download mode.
 
-**Rust firmware (v0.0.2):**
+**Rust firmware:**
 
 1. Put the receiver into download mode: send `bootloader` on its console (it
    hands the USB pins back to the USB-Serial-JTAG controller and reboots into
@@ -285,6 +286,11 @@ dozing, and following a swap or colour change, work on the boards.
 The Rust receiver (v0.0.2) was verified on the same boards: first against the
 existing C router, then against the Rust router, with Rust and C receivers
 online at the same time and NVS bonds preserved across the flashes.
+
+Version 0.0.3 ran 3 h 48 min of games on one receiver slot: 764,719 deliveries,
+no input frames lost, 97.4 % under 15 ms and 0.035 % at 30 ms or more (worst
+153 ms). The radio reached 24 Mbit/s within two minutes and stayed there. The
+receiver's chip settled at 79-81 °C.
 
 Not yet validated on hardware: the BLE↔receiver switching journey with the
 harness, coexistence under heavy BLE load, and waking a dozing receiver by

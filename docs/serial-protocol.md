@@ -5,7 +5,7 @@ at **921600 baud, 8N1**. Tools must open the port with DTR and RTS inactive.
 Toggling them resets the ESP32-S3. Receivers speak it on their USB CDC port
 (baud rate irrelevant) and mirror it on UART0 (GPIO43/44, 921600).
 
-The Rust firmware (v0.0.2) implements the same command set and reply envelope,
+The Rust firmware implements the same command set and reply envelope,
 with the events and paging fields shown below. The wire format is identical to
 the C reference, so Rust and C endpoints interoperate during bring-up.
 
@@ -27,8 +27,7 @@ Nordic UART Service:
 Writes are accepted only on an encrypted link from the bonded host of the
 active slot (anything else gets Insufficient Authentication), so only a
 computer that already types into the router can manage it. Lines are split
-across writes and notifications freely; reassemble on `
-`. A command's reply
+across writes and notifications freely; reassemble on `\n`. A command's reply
 goes back the way the command came (the UART log sees it too); events go to
 both. Lines the TX buffer (8 KB) cannot take whole are dropped, never cut.
 Adding the service bumped the GATT layout to version 2, so bonded hosts get a
@@ -66,6 +65,7 @@ Slot numbers are 1–6 everywhere.
 |---|---|
 | `hello` | `{role:"router", fw, build, uptime_ms, protocol}` |
 | `state` | link phase, connection, all six slots (name, colour, label, address, bond, receiver), input state (incl. `hotkeys_off_ms` left in a bypass, `previous_slot`), USB summary, config |
+| `help` | the commands, on one line |
 | `stats [reset]` | counters, scheduler stats, ingress→notify latency histograms |
 | `events [since]` | `{oldest, events:[...], next}` |
 | `history` | last 24 reports sent over BLE with per-report latency |
@@ -78,7 +78,7 @@ Slot numbers are 1–6 everywhere.
 | `label N [TEXT]` | set slot N's label (UTF-8, up to 32 bytes; empty clears). Labels are never advertised |
 | `swap A B` | exchange slots A and B: identity, bond, receiver binding and label move together, so hosts follow their bond to the new number. The active slot follows its device, and a live connection is kept. Refused while pairing or binding a receiver |
 | `passkey DIGITS` | submit a passkey while one is requested |
-| `receivers` | radio state, router MAC, input→radio latency, and per bound receiver: online, dozing, temperature (`temp_c`), transmit power in use (`tx_dbm`), RSSI, USB state, LEDs, frames, losses, auth failures, replays, stale echoes, delivery time |
+| `receivers` | radio state, router MAC, input→radio latency, and per bound receiver: online, dozing, temperature (`temp_c`), transmit power in use (`tx_dbm`), radio rate (`mbps`), RSSI, USB state, LEDs, frames, losses, auth failures, replays, stale echoes, delivery time |
 | `stalls [reset]` | deliveries to the active receiver that took over 30 ms, with their causes; see [receivers.md](receivers.md#router-integration) |
 | `telemetry [since]` | compact counters for a long-running log, with the newest stalls after the first `since`; what the slot manager's diagnostics log samples |
 | `rate auto\|1\|6\|12\|24` | radio rate to the active receiver in Mbit/s, until the next boot; `auto` (default) picks it |
@@ -106,13 +106,14 @@ with a real keyboard's state.
 `boot`, `ble_ready`, `ble_reset`, `identity`, `advertising`, `connected`,
 `disconnected` (with `reason`, `hci` and the controller's `drop` reason),
 `encryption`, `host_bond_mismatch`, `passkey_requested`, `passkey_typing`,
-`passkey_submitted`, `passkey_capture`, `pairing_window_open`,
+`passkey_submitted`, `passkey_capture`, `passkey_display`, `pairing_cancelled`
+(`by: "escape"`), `numeric_comparison_rejected`, `pairing_window_open`,
 `pairing_window_closed`, `pairing_complete`, `pairing_failed`, `bond_stored`,
 `bond_deleted`, `bond_rejected`, `repeat_pairing`, `subscribe`,
 `service_changed`, `conn_params`, `led_output`, `protocol_mode`,
 `releasing`, `slot_selected`, `slot_cleared`, `control` (`action`: `next`, `select`,
 `previous`, `pair`, `clear`; `target`/`slot`), `hotkeys` (`enabled`; `seconds` when a
-bypass starts), `slot_color`, `button`,
+bypass starts), `slot_color`, `receiver_power` (`slot`, `power`, `dbm`), `button`,
 `usb_attached`, `usb_detached`, `usb_error`, `slot_labelled`, `slots_swapped` (`a`, `b`,
 `active_slot`), `receiver_attached` (with `result`:
 `binding`, `already_bound`, `refused`, `busy`, `unreadable`,
