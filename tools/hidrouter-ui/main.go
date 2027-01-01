@@ -2,8 +2,9 @@
 //
 // It talks to the router over USB serial (the CH343 console) when the router is
 // plugged into this computer, or over Bluetooth through the slot this computer
-// is paired with. Run it and a browser tab opens; nothing listens beyond
-// 127.0.0.1, and every API call carries a per-run token.
+// is paired with. Run from a terminal, it opens a browser tab and stays there;
+// double-clicked or started at login on Windows, it lives in the tray. Nothing
+// listens beyond 127.0.0.1, and every API call carries a per-run token.
 package main
 
 import (
@@ -13,8 +14,10 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -52,7 +55,7 @@ func main() {
 	listen := flag.String("listen", defaultListen, "address for the local web UI")
 	noBrowser := flag.Bool("no-browser", false, "do not open a browser tab")
 	demo := flag.Bool("demo", false, "run against a simulated router (no hardware; for trying the UI)")
-	background := flag.Bool("background", false, "run without a browser tab or console window (for starting at login)")
+	background := flag.Bool("background", false, "run without a browser tab, in the tray on Windows (for starting at login)")
 	logMode := flag.String("log", "", "diagnostics log: on or off (remembered), or once (until the program ends); also tells a running backend")
 	release := flag.Bool("release", false, "ask the running backend to free the router's port for 3 minutes, and exit")
 	summary := flag.Bool("log-summary", false, "print what the diagnostics log holds, and exit")
@@ -77,9 +80,24 @@ func main() {
 	if *background {
 		*noBrowser = true
 	}
+	// Without a terminal there is nowhere to print to: live in the tray instead,
+	// and keep the output for its console window.
+	tray := trayOffered && (*background || startedAlone())
+	console := &Console{}
+	if tray {
+		hideConsole()
+		log.SetOutput(io.MultiWriter(console, os.Stderr))
+	}
+	fail := func(err error) {
+		log.Print(err)
+		if tray {
+			showError(err.Error())
+		}
+		os.Exit(1)
+	}
 	logDir, settings, err := recorderPaths(*demo)
 	if err != nil {
-		log.Fatal(err)
+		fail(err)
 	}
 	if *summary {
 		NewRecorder(nil, logDir, settings).summarize(bufio.NewWriter(os.Stdout))
@@ -87,7 +105,7 @@ func main() {
 	}
 
 	if host, _, err := net.SplitHostPort(*listen); err != nil || (host != "127.0.0.1" && host != "localhost") {
-		log.Fatal("-listen must be on 127.0.0.1 or localhost")
+		fail(errors.New("-listen must be on 127.0.0.1 or localhost"))
 	}
 
 	// One backend at a time: if the recorded one answers, open its page and
@@ -96,7 +114,7 @@ func main() {
 	if url, ok := runningInstance(); ok && !*demo {
 		if *logMode != "" {
 			if err := tellInstance(url, "/api/log/set", map[string]string{"log": *logMode}); err != nil {
-				log.Fatal(err)
+				fail(err)
 			}
 			log.Printf("already running; diagnostics log: %s", *logMode)
 			return
@@ -115,13 +133,13 @@ func main() {
 		// Something else holds the port; the record says where we went instead.
 		log.Printf("cannot listen on %s (%v); using a free port", *listen, err)
 		if listener, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
-			log.Fatal(err)
+			fail(err)
 		}
 	}
 
 	tokenBytes := make([]byte, 16)
 	if _, err := rand.Read(tokenBytes); err != nil {
-		log.Fatal(err)
+		fail(err)
 	}
 	token := hex.EncodeToString(tokenBytes)
 
@@ -129,7 +147,7 @@ func main() {
 	recorder := NewRecorder(manager, logDir, settings)
 	if *logMode != "" {
 		if err := recorder.SetLog(*logMode); err != nil {
-			log.Fatal(err)
+			fail(err)
 		}
 	}
 	go recorder.Run()
@@ -274,7 +292,7 @@ func main() {
 	} else if err := saveInstance(listener.Addr().String(), url); err != nil {
 		log.Printf("could not record the running instance (%v); a second launch will not find it", err)
 	}
-	if !*noBrowser {
+	if !*noBrowser && !tray {
 		openBrowser(url)
 	}
 	stopped := make(chan os.Signal, 1)
@@ -284,10 +302,16 @@ func main() {
 		recorder.Flush()
 		os.Exit(0)
 	}()
-	if *background {
-		hideConsole()
+	if tray {
+		go runTray(Tray{
+			Console: console,
+			Manager: manager,
+			Hello:   !*background,
+			Open:    func() { openBrowser(url) },
+			Quit:    func() { recorder.Flush() },
+		})
 	}
-	log.Fatal(http.Serve(listener, mux))
+	fail(http.Serve(listener, mux))
 }
 
 // recorderPaths returns the diagnostics log's folder and the settings file. A

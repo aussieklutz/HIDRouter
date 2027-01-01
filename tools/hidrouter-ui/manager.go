@@ -181,10 +181,10 @@ func (m *Manager) run() {
 		if release {
 			c.Close()
 		}
+		events, stop := c.Subscribe() // before anyone hears of the link, or its first events are lost
 		m.setStatus(LinkStatus{Connected: true, Transport: kind, Detail: c.Describe(), Firmware: fw})
 		log.Printf("connected: %s", c.Describe())
 
-		events, stop := c.Subscribe()
 		ping := time.NewTicker(5 * time.Second)
 	link:
 		for {

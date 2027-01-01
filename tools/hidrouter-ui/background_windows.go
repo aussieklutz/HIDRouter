@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 
-	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -43,11 +42,6 @@ func setAutostart(on bool) error {
 		return err
 	}
 	return key.SetStringValue(runName, `"`+exe+`" -background`)
-}
-
-// hideConsole lets go of the console window, which closes if it was ours alone.
-func hideConsole() {
-	windows.NewLazySystemDLL("kernel32.dll").NewProc("FreeConsole").Call()
 }
 
 func openFolder(dir string) error {

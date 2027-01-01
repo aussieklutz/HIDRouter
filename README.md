@@ -145,12 +145,15 @@ esptool --chip esp32s3 write-flash 0x10000 hidrouter-router-X.Y.Z-app.bin
 esptool --chip esp32s3 write-flash 0x10000 hidrouter-receiver-X.Y.Z-app.bin
 ```
 
-- Close the slot manager first, or click **Release port for 3 min** in it: it
-  holds the router's port.
+- The slot manager holds the router's port, even with its page closed. Click
+  **Release port for 3 min** in it, or quit it: **Quit** on its tray icon, or
+  Ctrl+C in its terminal.
 - A receiver goes into flashing mode with BOOT and RESET as above, or with
   `bootloader` on its console. Unplug it and plug it back in afterwards.
 - Coming from 0.0.2, only the router needs updating: the radio protocol did not
   change in 0.0.3. When in doubt, update the receivers too.
+- To update the slot manager, quit it and replace the file. Its settings and logs
+  are kept elsewhere.
 
 ---
 
@@ -262,10 +265,23 @@ that only show up now and then. It never records what you type
 ([details](tools/hidrouter-ui/README.md#diagnostics-log)).
 
 **Running it.** Download `hidrouter-ui` from the [releases](../../releases/latest)
-and run it. Running it again while it's open just opens another tab; only one
-copy ever talks to the router. `hidrouter-ui -demo` shows a simulated router,
-which needs no hardware. It listens on `127.0.0.1` only, and each run has its
-own access token.
+and run it.
+
+- **On Windows, double-click it** and it goes to the tray (new in 0.0.4; 0.0.3
+  opens the page and keeps a console window). Double-click its icon to open the
+  page; right-click for **Open**, **Console** (what it has been doing) and
+  **Quit**. Tick **Start with Windows** in the page to have it there from login.
+- **From a terminal**, on any system, it opens the page and runs until Ctrl+C.
+
+The tray icon shows the active slot's colour, and is grey when the router isn't
+connected:
+
+![The tray icon in each of the eight slot colours, and in grey](docs/images/tray.png)
+
+Running it again while it's running just opens the page; only one copy ever talks
+to the router. `hidrouter-ui -demo` shows a simulated router, which needs no
+hardware. It listens on `127.0.0.1` only, and each run has its own access token.
+[More about it](tools/hidrouter-ui/README.md).
 
 ---
 
@@ -396,7 +412,7 @@ use the `cargo` + `espflash` commands above. Every run keeps raw logs in
 | `firmware/` | C/C++ reference firmware and the optional Bluetooth test harness |
 | `firmware/router/components/router_core/` | C++ reference core, unit tested on the PC |
 | `tools/hidrouter/` | Python developer tools and CLI |
-| `tools/hidrouter-ui/` | The slot manager (Go, local web UI) |
+| `tools/hidrouter-ui/` | The slot manager (Go, local web UI, Windows tray icon) |
 | `tests/host/`, `tests/hw/` | C core unit tests; hardware journeys |
 | `docs/` | Design notes |
 
@@ -435,7 +451,9 @@ them all from the same release.
 | Receiver blinks once a second | It can't hear the router: is the router on, and is the receiver bound to this router? Move it to a front port or an extension |
 | Receiver blinks white | Not bound: plug it into the router while an empty slot is selected |
 | A program needs Scroll Lock or Pause | Hold Scroll Lock for 1 s: hotkeys are off for 30 s |
-| `hidrouter` can't find a board | Close the slot manager (it holds the router's port) or click **Release port for 3 min** in it, or pass `--port` |
+| `hidrouter` can't find a board | The slot manager holds the router's port, even with its page closed: click **Release port for 3 min** in it, or quit it from its tray icon. Or pass `--port` |
+| Double-clicking the slot manager seems to do nothing | It is in the tray, perhaps behind the **^** arrow: drag the icon out to keep it in view. Double-click the icon to open the page |
+| The tray icon is grey | No router: check the UART cable, or Bluetooth. Open the page to see why it can't connect |
 | The mouse hitches, or a key sticks or doubles, now and then | Tick **Keep a log** in the slot manager and click **Something just went wrong** when it happens ([details](tools/hidrouter-ui/README.md#diagnostics-log)) |
 
 ---
@@ -447,6 +465,7 @@ them all from the same release.
 - [docs/architecture.md](docs/architecture.md): tasks, ownership, latency, timing constants
 - [docs/ble-pairing-edge-cases.md](docs/ble-pairing-edge-cases.md): Bluetooth identity, pairing and switching cases handled
 - [docs/lessons-learned.md](docs/lessons-learned.md): what earlier versions got wrong, and why the design is as it is
+- [tools/hidrouter-ui/README.md](tools/hidrouter-ui/README.md): the slot manager, its tray icon, options and diagnostics log
 - [rust/README.md](rust/README.md): the Rust firmware, build and status
 - [rust/PORTING.md](rust/PORTING.md): what moved to Rust and what stayed in C
 

@@ -15,8 +15,6 @@ func autostart() bool { return false }
 
 func setAutostart(bool) error { return errors.New("not offered on this system") }
 
-func hideConsole() {}
-
 func openFolder(dir string) error {
 	if runtime.GOOS == "darwin" {
 		return exec.Command("open", dir).Start()
